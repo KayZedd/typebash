@@ -1,0 +1,11 @@
+[
+  {
+    "name": "cap retry delay at ten seconds",
+    "stdout": "retry 1 at 4s\nretry 2 at 12s\nretry 3 at 22s\nretry 4 at 32s\n"
+  },
+  {
+    "name": "fast retries stay below cap",
+    "env": {"RETRY_MODE": "fast"},
+    "stdout": "retry 1 at 1s\nretry 2 at 3s\nretry 3 at 7s\nretry 4 at 15s\n"
+  }
+]

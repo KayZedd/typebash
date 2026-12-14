@@ -1,0 +1,17 @@
+[
+  {
+    "name": "literal wildcard in filename",
+    "args": ["a*.txt"],
+    "before": {"a*.txt": "copy", "ab.txt": "skip"},
+    "after": {"a*.txt": "copy", "ab.txt": "skip", "a*.txt.bak": "copy"},
+    "stdout": "a*.txt.bak\n"
+  },
+  {
+    "name": "refuse to overwrite existing backup",
+    "args": ["config"],
+    "before": {"config": "new", "config.bak": "old"},
+    "after": {"config": "new", "config.bak": "old"},
+    "exit": 3,
+    "stderr": "already backed up: config\n"
+  }
+]

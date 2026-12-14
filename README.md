@@ -155,6 +155,11 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
   JavaScript gives `undefined`.
 - One file per script; imports other than `typebash` are not supported yet.
 
+## Testing
+
+Run `cargo test` for compiler tests. On Linux, run `cargo build --locked` and
+`python3 tests/sandbox.py` for [isolated CLI, file and stdin scenarios](tests/scenarios/README.md).
+
 ## License
 
 MIT

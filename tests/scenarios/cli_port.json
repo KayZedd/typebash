@@ -1,0 +1,8 @@
+[
+  {"name": "usage error", "exit": 64, "stderr": "usage: port NUMBER\n"},
+  {"name": "minimum", "args": ["1"], "stdout": "1\n"},
+  {"name": "maximum", "args": ["65535"], "stdout": "65535\n"},
+  {"name": "overflow", "args": ["65536"], "exit": 65, "stderr": "invalid port\n"},
+  {"name": "non-digit", "args": ["8x"], "exit": 65, "stderr": "invalid port\n"},
+  {"name": "leading zero", "args": ["080"], "exit": 65, "stderr": "invalid port\n"}
+]

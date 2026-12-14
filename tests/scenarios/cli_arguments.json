@@ -1,0 +1,15 @@
+[
+  {
+    "name": "preserve argument boundaries and shell literals",
+    "args": ["two words", "", "*", "$(printf oops)", "a'b", "\"quoted\"", "$HOME", "-n"],
+    "stdout": "<two words>\n<>\n<*>\n<$(printf oops)>\n<a'b>\n<\"quoted\">\n<$HOME>\n<-n>\n"
+  },
+  {
+    "name": "no arguments means no records"
+  },
+  {
+    "name": "preserve embedded line breaks",
+    "args": ["a\nb", "%s"],
+    "stdout": "<a\nb>\n<%s>\n"
+  }
+]

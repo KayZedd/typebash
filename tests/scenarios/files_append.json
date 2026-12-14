@@ -1,0 +1,14 @@
+[
+  {
+    "name": "create log with default user",
+    "args": ["open report"],
+    "after": {"audit.log": "guest: open report\n"}
+  },
+  {
+    "name": "append without interpreting format characters or shell syntax",
+    "args": ["100% $(touch extra)"],
+    "env": {"ACTOR": "A B"},
+    "before": {"audit.log": "old\n"},
+    "after": {"audit.log": "old\nA B: 100% $(touch extra)\n"}
+  }
+]

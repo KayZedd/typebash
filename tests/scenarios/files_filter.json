@@ -1,0 +1,14 @@
+[
+  {
+    "name": "sort and deduplicate only error lines",
+    "before": {"events.log": "ERROR b\nINFO x\nERROR a\nERROR b\n"},
+    "after": {"events.log": "ERROR b\nINFO x\nERROR a\nERROR b\n", "errors.txt": "ERROR a\nERROR b\n"},
+    "stdout": "errors indexed\n"
+  },
+  {
+    "name": "pipefail stops after grep finds no matches despite sort succeeding",
+    "before": {"events.log": "INFO ok\n", "errors.txt": "stale\n"},
+    "after": {"events.log": "INFO ok\n", "errors.txt": ""},
+    "exit": 1
+  }
+]

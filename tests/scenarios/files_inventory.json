@@ -1,0 +1,18 @@
+[
+  {
+    "name": "count empty and multiline files in bytes",
+    "args": ["empty", "text"],
+    "before": {"empty": "", "text": "a\nb\n"},
+    "after": {"empty": "", "text": "a\nb\n"},
+    "stdout": "empty: 0\ntext: 4\n"
+  },
+  {
+    "name": "continue after missing files and report all errors",
+    "args": ["x", "data file", "y"],
+    "before": {"data file": "abc"},
+    "after": {"data file": "abc"},
+    "stdout": "data file: 3\n",
+    "stderr": "absent: x\nabsent: y\n",
+    "exit": 2
+  }
+]
