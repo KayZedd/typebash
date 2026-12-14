@@ -28,7 +28,7 @@ impl Compiler {
         v
     }
 
-    pub(super) fn calls_in(&self, e: &Expression) -> Vec<(u32, String)> {
+    pub(super) fn calls_in(&self, e: &Expression) -> Vec<(u32, String, HashSet<String>)> {
         let mut c = Calls {
             funcs: &self.writes,
             found: Vec::new(),
@@ -37,32 +37,56 @@ impl Compiler {
         c.found
     }
 
-    /// A user call after `end` in the current expression that may change `name`.
-    pub(super) fn later_writer(&self, name: &str, end: u32) -> Option<&str> {
+    /// The first call starting in `from..to` of the current expression that
+    /// may change `key`: a name, `a[]` for elements or `a=` for a new array.
+    pub(super) fn writer(&self, key: &str, from: u32, to: u32) -> Option<String> {
         self.hazards
             .iter()
-            .find(|(start, f)| *start >= end && self.writes[f].contains(name))
-            .map(|(_, f)| f.as_str())
+            .find(|(start, _, w)| (from..to).contains(start) && w.contains(key))
+            .map(|(_, f, _)| f.clone())
     }
 
-    /// Copies a global array read inline, when a later call may change it.
-    pub(super) fn pin_arr(&mut self, obj: &Expression, v: Val) -> Val {
-        if let Expression::Identifier(id) = obj
-            && let Some(var) = self.lookup(id.name.as_str())
-            && var.kind == Kind::Global
-            && self.later_writer(id.name.as_str(), id.span.end).is_some()
-            && let Val::Arr {
-                elem: Some(elem),
-                items,
-                ..
-            } = &v
-        {
-            let (elem, items) = (*elem, items.clone());
-            let t = self.decl_tmp(true);
-            self.pre.push(format!("{t}=({items})"));
-            return Val::arr(elem, t, true);
+    /// Array `v`, read at `obj`, for a use that ends at `to`. JavaScript holds
+    /// on to the array it read: calls before `to` that change its elements
+    /// are seen, one that assigns a new array is not.
+    pub(super) fn hold_arr(&mut self, obj: &Expression, v: Val, to: u32) -> R<Val> {
+        let (Some(id), Val::Arr { elem: Some(_), .. }) = (array_ident(obj), &v) else {
+            return Ok(v);
+        };
+        let (name, end) = (id.name.as_str(), obj.span().end);
+        let Some(f) = self.writer(&format!("{name}="), end, to) else {
+            return Ok(v);
+        };
+        if let Some(g) = self.writer(&format!("{name}[]"), end, to) {
+            return err(
+                obj.span(),
+                format!(
+                    "`{g}` changes `{name}` and `{f}` assigns it a new array while it is in use; call them in separate statements"
+                ),
+            );
         }
-        v
+        Ok(self.copy_arr(v))
+    }
+
+    /// A copy of array `v` as it is now.
+    pub(super) fn copy_arr(&mut self, v: Val) -> Val {
+        let Val::Arr {
+            elem: Some(elem),
+            items,
+            ..
+        } = v
+        else {
+            return v;
+        };
+        let t = self.decl_tmp(true);
+        self.pre.push(format!("{t}=({items})"));
+        Val::arr(elem, t, true)
+    }
+
+    /// True when a later call in the expression may change the array `obj`
+    /// names, so a value read from it inline must be taken now.
+    pub(super) fn changed_after(&self, obj: &Expression, end: u32) -> bool {
+        array_ident(obj).is_some_and(|id| self.writer(id.name.as_str(), end, u32::MAX).is_some())
     }
 
     pub(super) fn lower_inner(&mut self, e: &Expression) -> R<Val> {
@@ -128,7 +152,7 @@ impl Compiler {
         if var.kind == Kind::Global
             && !var.konst
             && matches!(ty, Ty::Num | Ty::Bool | Ty::Str)
-            && self.later_writer(name, id.span.end).is_some()
+            && self.writer(name, id.span.end, u32::MAX).is_some()
         {
             // JavaScript reads the value now, before the call changes it.
             bash = self.set_tmp(&format!("\"${bash}\""), false);
@@ -175,7 +199,11 @@ impl Compiler {
             match el {
                 ArrayExpressionElement::SpreadElement(s) => {
                     let v = self.lower(&s.argument)?;
-                    let v = self.pin_arr(&s.argument, v);
+                    let v = if self.changed_after(&s.argument, s.span.end) {
+                        self.copy_arr(v)
+                    } else {
+                        v
+                    };
                     let Val::Arr {
                         elem: e,
                         items: inner,
@@ -561,14 +589,19 @@ impl Compiler {
             return err(m.property.span, format!("unsupported property `{prop}`"));
         }
         let obj = self.lower(&m.object)?;
-        match self.pin_arr(&m.object, obj) {
+        match obj {
             Val::Str(w) => {
                 let v = self.str_var(w);
                 Ok(Val::Num(format!("${{#{v}}}")))
             }
             v @ Val::Arr { .. } => {
                 let a = self.arr_var(&v);
-                Ok(Val::Num(format!("${{#{a}[@]}}")))
+                let n = format!("${{#{a}[@]}}");
+                Ok(Val::Num(if self.changed_after(&m.object, m.span.end) {
+                    self.set_tmp(&n, false)
+                } else {
+                    n
+                }))
             }
             other => err(m.span, format!("{} has no length", ty_name(&other))),
         }
@@ -576,7 +609,7 @@ impl Compiler {
 
     pub(super) fn index(&mut self, m: &ComputedMemberExpression) -> R<Val> {
         let obj = self.lower(&m.object)?;
-        let obj = self.pin_arr(&m.object, obj);
+        let obj = self.hold_arr(&m.object, obj, m.span.end)?;
         match obj {
             Val::Arr {
                 elem: Some(elem), ..
@@ -595,6 +628,15 @@ impl Compiler {
                     )
                 };
                 let read = format!("${{{a}[{i}]}}");
+                if self.changed_after(&m.object, m.span.end) {
+                    // Read now: a later call changes the array.
+                    let t = self.set_tmp(&format!("\"{read}\""), false);
+                    return Ok(if elem == Ty::Num {
+                        Val::Num(t)
+                    } else {
+                        Val::Str(Word::var(t))
+                    });
+                }
                 Ok(if elem == Ty::Num {
                     Val::Num(read)
                 } else {

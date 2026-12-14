@@ -97,18 +97,36 @@ pub(super) fn function_writes(funcs: &[&Function]) -> HashMap<String, HashSet<St
     }
 }
 
-/// Start offsets and names of the calls to user functions in an expression.
+/// The calls in an expression that may change variables: user functions and
+/// `push`/`pop` on an array variable. Each is its start offset, a name for
+/// messages and what it may change, keyed as in [`Effects`].
 pub(super) struct Calls<'f> {
     pub(super) funcs: &'f HashMap<String, HashSet<String>>,
-    pub(super) found: Vec<(u32, String)>,
+    pub(super) found: Vec<(u32, String, HashSet<String>)>,
 }
 
 impl<'a> Visit<'a> for Calls<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if let Expression::Identifier(id) = &it.callee
-            && self.funcs.contains_key(id.name.as_str())
-        {
-            self.found.push((it.span.start, id.name.to_string()));
+        match &it.callee {
+            Expression::Identifier(id) => {
+                if let Some(w) = self.funcs.get(id.name.as_str()) {
+                    self.found
+                        .push((it.span.start, format!("{}()", id.name), w.clone()));
+                }
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(id) = &m.object
+                    && matches!(m.property.name.as_str(), "push" | "pop")
+                {
+                    let w = [id.name.to_string(), format!("{}[]", id.name)];
+                    self.found.push((
+                        it.span.start,
+                        format!("{}.{}()", id.name, m.property.name),
+                        w.into_iter().collect(),
+                    ));
+                }
+            }
+            _ => {}
         }
         walk::walk_call_expression(self, it);
     }

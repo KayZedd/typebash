@@ -194,9 +194,10 @@ pub struct Compiler {
     passes_arrays: bool,
     /// Names each user function may change.
     writes: HashMap<String, HashSet<String>>,
-    /// User calls in the expression being lowered, which run before the
-    /// expression itself: reads written earlier in the source are copied first.
-    hazards: Vec<(u32, String)>,
+    /// Calls in the expression being lowered that may change variables (see
+    /// [`Calls`]). They run before the expression itself, so a read earlier in
+    /// the source is taken first.
+    hazards: Vec<(u32, String, HashSet<String>)>,
     depth: usize,
     /// The logical expression about to be lowered is read only for its
     /// truth, so its operands may have different types.

@@ -158,7 +158,12 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
 - Requires bash 4.4 or newer. macOS ships bash 3.2; install a newer one with
   Homebrew.
 - String lengths and offsets count characters in the current locale, not
-  UTF-16 code units.
+  UTF-16 code units. `toUpperCase` and `toLowerCase` map one character at a time with the
+  locale (`"straße"` stays `STRAßE`), and `trim` leaves the no-break space U+00A0.
+- Arrays are passed by value, so passing a global array to a function that changes it is a
+  compile error. So are calls that assign an array a new value while it is in use
+  (`xs.push(reset())`), and an element assignment whose right side changes the same array
+  (`xs[0] = grow()`). Split these into separate statements.
 - Reading outside an array, including a negative index, stops the script, where
   JavaScript gives `undefined`. So does writing past its end or at a negative index,
   where JavaScript leaves a gap, and using the value of `pop()` on an empty array.

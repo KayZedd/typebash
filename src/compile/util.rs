@@ -63,11 +63,27 @@ pub(super) fn top_prec(s: &str) -> Option<u8> {
     low
 }
 
+/// `e` without parentheses and `!` assertions, which change nothing in bash.
+pub(super) fn bare<'b, 'a>(e: &'b Expression<'a>) -> &'b Expression<'a> {
+    match e {
+        Expression::ParenthesizedExpression(p) => bare(&p.expression),
+        Expression::TSNonNullExpression(x) => bare(&x.expression),
+        _ => e,
+    }
+}
+
+/// The variable `e` reads, if it is just a name.
+pub(super) fn array_ident<'b>(e: &'b Expression) -> Option<&'b IdentifierReference<'b>> {
+    match bare(e) {
+        Expression::Identifier(id) => Some(id),
+        _ => None,
+    }
+}
+
 /// Variables an array expression may evaluate to without copying.
 pub(super) fn array_sources<'a>(e: &'a Expression) -> Vec<&'a str> {
-    match e {
+    match bare(e) {
         Expression::Identifier(id) => vec![id.name.as_str()],
-        Expression::ParenthesizedExpression(p) => array_sources(&p.expression),
         Expression::ConditionalExpression(c) => {
             let mut v = array_sources(&c.consequent);
             v.extend(array_sources(&c.alternate));

@@ -91,6 +91,9 @@ async, floats, boolean arrays, npm packages, `import ... as`, default exports. U
 | `an array must be a separate argument` | `${xs.join(" ")}` or a space around `${xs}` |
 | `only imports from "typebash" and from relative paths` | copy what you need from the package into a local file |
 | `is also declared at the top of` | rename one of the two top-level names |
+| `changes this array` / `assigns it a new array` | call the function in its own statement first, then use the array |
+| `bash passes arrays by value` | read the global inside the function instead of passing it |
+| `loop over it by name` | `for (const x of a)` instead of a ternary or call as the source |
 
 ## Behaviour to keep in mind
 

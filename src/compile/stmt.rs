@@ -324,7 +324,7 @@ impl Compiler {
                 Ok((var.bash.clone(), var.bash))
             }
             SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                let (a, i, elem) = self.element_target(m, false)?;
+                let (a, i, elem) = self.element_target(m, false, false)?;
                 if elem != Ty::Num {
                     return err(m.span, "cannot increment a string");
                 }
@@ -351,10 +351,13 @@ impl Compiler {
     /// The index is checked at run time: an existing element, or with
     /// `append` the next one. JavaScript would leave a gap or, for a
     /// negative index, set a property; bash arrays cannot follow either.
+    /// With `hold`, calls run after the target is read, so the index is
+    /// taken first, as JavaScript does.
     pub(super) fn element_target(
         &mut self,
         m: &ComputedMemberExpression,
         append: bool,
+        hold: bool,
     ) -> R<(String, String, Ty)> {
         let a = self.mutable_array(&m.object)?;
         let Expression::Identifier(id) = &m.object else {
@@ -367,7 +370,7 @@ impl Compiler {
             .elem()
             .unwrap_or(Ty::Str);
         let i = self.num(&m.expression)?;
-        let i = if i.contains(' ') {
+        let i = if i.contains(' ') || hold && !is_int(&i) {
             self.set_tmp(&num_rhs(&i), false)
         } else {
             i
@@ -409,31 +412,29 @@ impl Compiler {
             }
         };
         let writers = self.calls_in(&a.right);
-        let changes =
-            |c: &Self, name: &str| writers.iter().any(|(_, f)| c.writes[f].contains(name));
+        let changes = |name: &str| writers.iter().any(|(_, _, w)| w.contains(name));
         let (target, mut cur, ty) = match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let var = self.assignable(id)?;
                 (var.bash.clone(), var.bash, var.ty)
             }
             AssignmentTarget::ComputedMemberExpression(m) => {
-                if op.is_some()
-                    && let Expression::Identifier(id) = &m.object
-                    && changes(self, id.name.as_str())
+                if let Expression::Identifier(id) = &m.object
+                    && changes(id.name.as_str())
                 {
                     return err(
                         a.span,
-                        "the right side calls a function that changes this array; compute it in a separate statement first",
+                        "the right side changes this array; compute it in a separate statement first",
                     );
                 }
-                let (arr, i, elem) = self.element_target(m, op.is_none())?;
+                let (arr, i, elem) = self.element_target(m, op.is_none(), !writers.is_empty())?;
                 (format!("{arr}[{i}]"), format!("{arr}[{i}]"), elem)
             }
             _ => return err(a.left.span(), "unsupported assignment target"),
         };
         if op.is_some()
             && let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left
-            && changes(self, id.name.as_str())
+            && changes(id.name.as_str())
         {
             // JavaScript reads the target before running the right side.
             cur = self.set_tmp(&format!("\"${cur}\""), false);
@@ -649,26 +650,34 @@ impl Compiler {
         // JavaScript reads the array element by element, so changes made by
         // the body are seen: such a loop walks the array by index.
         let mut live = false;
-        if let Expression::Identifier(a) = f.right.without_parentheses() {
-            let mut fx = Effects::default();
-            fx.visit_statement(&f.body);
-            let does = |key: String| {
-                fx.writes.contains(&key)
-                    || fx
-                        .calls
-                        .iter()
-                        .any(|c| self.writes.get(c).is_some_and(|w| w.contains(&key)))
-            };
-            live = does(format!("{}[]", a.name));
-            if live && does(format!("{}=", a.name)) {
+        let mut fx = Effects::default();
+        fx.visit_statement(&f.body);
+        let does = |key: String| {
+            fx.writes.contains(&key)
+                || fx
+                    .calls
+                    .iter()
+                    .any(|c| self.writes.get(c).is_some_and(|w| w.contains(&key)))
+        };
+        for a in array_sources(&f.right) {
+            if !does(format!("{a}[]")) {
+                continue;
+            }
+            if array_ident(&f.right).is_none() {
+                return err(
+                    f.right.span(),
+                    format!("the loop changes `{a}`; loop over it by name: for (... of {a})"),
+                );
+            }
+            if does(format!("{a}=")) {
                 return err(
                     f.right.span(),
                     format!(
-                        "the loop both changes and reassigns `{0}`; iterate over a copy: for (... of [...{0}])",
-                        a.name
+                        "the loop both changes and reassigns `{a}`; iterate over a copy: for (... of [...{a}])"
                     ),
                 );
             }
+            live = true;
         }
         let v = self.lower(&f.right)?;
         let Val::Arr {

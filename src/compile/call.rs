@@ -18,7 +18,7 @@ impl Compiler {
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
                 if let Some(sig) = self.funcs.get(name).cloned() {
-                    return self.user_call(&sig, &args, c.span, direct);
+                    return self.user_call(name, &sig, &args, c.span, direct);
                 }
                 match name {
                     "parseInt" | "Number" => {
@@ -84,6 +84,7 @@ impl Compiler {
 
     pub(super) fn user_call(
         &mut self,
+        name: &str,
         sig: &FnSig,
         args: &[&Expression],
         span: Span,
@@ -97,6 +98,21 @@ impl Compiler {
             cmd.push(' ');
             match v {
                 Val::Arr { .. } => {
+                    if let Some(id) = array_ident(arg)
+                        && self
+                            .writes
+                            .get(name)
+                            .is_some_and(|w| w.contains(&format!("{}[]", id.name)))
+                    {
+                        return err(
+                            arg.span(),
+                            format!(
+                                "`{name}()` changes `{0}`, but bash passes arrays by value, so its parameter would not see that; use `{0}` inside `{name}` instead of passing it",
+                                id.name
+                            ),
+                        );
+                    }
+                    let v = self.hold_arr(arg, v, span.end)?;
                     self.passes_arrays = true;
                     cmd.push_str(&self.arr_var(&v));
                 }
@@ -198,7 +214,24 @@ impl Compiler {
         let recv = self.lower(obj)?;
         match recv {
             Val::Str(w) => self.str_method(name, w, args, span, direct),
-            Val::Arr { .. } => self.arr_method(name, recv, obj, args, span, direct),
+            Val::Arr { .. } if name == "push" => {
+                if let Some(id) = array_ident(obj)
+                    && let Some(f) = self.writer(&format!("{}=", id.name), obj.span().end, span.end)
+                {
+                    return err(
+                        span,
+                        format!(
+                            "`{f}` assigns `{0}` a new array before this push; call it in a separate statement first",
+                            id.name
+                        ),
+                    );
+                }
+                self.arr_method(name, recv, obj, args, span, direct)
+            }
+            Val::Arr { .. } => {
+                let recv = self.hold_arr(obj, recv, span.end)?;
+                self.arr_method(name, recv, obj, args, span, direct)
+            }
             other => err(
                 m.property.span,
                 format!("{} has no method `{name}`", ty_name(&other)),
@@ -413,7 +446,11 @@ impl Compiler {
                 let a = self.arr_var(&recv);
                 if name == "includes" {
                     self.helpers.insert("__tb_has");
-                    return Ok(Val::Test(format!("__tb_has {w} \"${{{a}[@]}}\"")));
+                    let test = format!("__tb_has {w} \"${{{a}[@]}}\"");
+                    if self.changed_after(obj, span.end) {
+                        return Ok(Val::Bool(self.test_to_bool(&test)));
+                    }
+                    return Ok(Val::Test(test));
                 }
                 self.helper("__tb_index_of_arr", &[w, format!("\"${{{a}[@]}}\"")]);
                 Ok(self.ret_val(Ty::Num, direct))
