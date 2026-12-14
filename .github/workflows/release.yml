@@ -53,6 +53,7 @@ jobs:
           include: LICENSE,README.md
           checksum: sha256
           locked: true
+          build-tool: cargo
           dry-run: ${{ github.event_name == 'workflow_dispatch' }}
           dry-run-intended: ${{ github.event_name == 'workflow_dispatch' }}
           token: ${{ secrets.GITHUB_TOKEN }}
