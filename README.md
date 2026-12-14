@@ -1,10 +1,23 @@
-# typebash
+<h1 align="center">typebash</h1>
 
-Write TypeScript, ship bash.
+<p align="center">
+  <b>Write TypeScript, ship bash.</b><br>
+  Compile typed <code>.ts</code> scripts into standalone, readable, ShellCheck-clean bash. No Node on the target.
+</p>
 
-typebash compiles a typed subset of TypeScript into a standalone, readable bash
-script. The output needs nothing but bash: no Node, no runtime, no install step
-on the target machine.
+<p align="center">
+  <a href="https://github.com/KayZedd/typebash/actions/workflows/ci.yml"><img src="https://github.com/KayZedd/typebash/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/bash-4.4%2B-4EAA25?logo=gnubash&logoColor=white" alt="bash 4.4+">
+  <img src="https://img.shields.io/badge/written%20in-Rust-B7410E?logo=rust&logoColor=white" alt="Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#supported-typescript">Supported TypeScript</a> ·
+  <a href="#limitations">Limitations</a>
+</p>
 
 ```ts
 import { $, env } from "typebash";
@@ -33,15 +46,23 @@ for service in "${services[@]}"; do
 done
 ```
 
-Sources are ordinary `.ts` files: they type check with `tsc` and get full
-editor support. Copy [`typebash.d.ts`](typebash.d.ts) next to your scripts so
-TypeScript knows the `typebash` module (`process` and `console` come from
-`@types/node`).
+## Why typebash
+
+- **Real TypeScript.** Sources are plain `.ts` files that pass `tsc --strict`, with full editor
+  support. Copy [`typebash.d.ts`](typebash.d.ts) next to your scripts (`process` and `console`
+  come from `@types/node`).
+- **Bash you would write yourself.** Readable output, 4-space indents, every expansion quoted,
+  clean under ShellCheck.
+- **Safe arguments.** Each `${value}` in a command is exactly one argument, whatever it contains.
+  No word splitting, no globbing, no injection.
+- **Fails loudly.** `set -euo pipefail`, kept intact inside functions, loops and conditions.
+- **Refuses instead of guessing.** Code bash cannot run the way JavaScript would is a compile
+  error that points at the line.
 
 ## Install
 
 ```sh
-cargo install --path .
+cargo install --git https://github.com/KayZedd/typebash
 ```
 
 ## Usage

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Compile a typed subset of TypeScript to standalone bash scripts"
 license = "MIT"
+repository = "https://github.com/KayZedd/typebash"
+readme = "README.md"
 keywords = ["bash", "typescript", "shell", "compiler"]
 categories = ["command-line-utilities", "compilers"]
 
