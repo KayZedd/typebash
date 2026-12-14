@@ -23,4 +23,8 @@ while read -r name; do
 done < order
 ```
 
-Then rerun the failed `npm` job; it skips what is already published.
+Run it in a terminal window: npm asks for 2FA there (a browser link, or
+`--otp=<code>`), and without a terminal it fails with EOTP. A new version
+shows as "validating" on npmjs.com for a minute or so; until then `npm view`
+does not find it and publishing it again gives 409. Then rerun the failed
+`npm` job; it skips what is already published.
