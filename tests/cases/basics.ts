@@ -1,0 +1,28 @@
+const name = "world";
+let count: number = 3;
+let ratio = count * 7 - 1;
+let flag = count > 2;
+let empty = "";
+
+console.log("hello", name);
+console.log(`count=${count} ratio=${ratio} flag=${flag}`);
+console.log("concat " + count + " " + (count + 1));
+console.log(`[${empty}]`, empty.length);
+console.log(Math.trunc(ratio / 4), ratio % 4, 2 ** 10, -count);
+console.log(Math.abs(-5), Math.min(4, 2, 9), Math.max(4, 2, 9));
+console.log(!flag, flag === true, count !== 2);
+count += 2;
+count *= 3;
+count -= 1;
+count++;
+count--;
+console.log(count);
+let s = "a";
+s += "b";
+s = s + s;
+console.log(s, s.length);
+console.log("quotes: 'single' \"double\" $HOME `tick` \\ back");
+console.log("tab\there\nnewline");
+console.log(String(42) + String(false));
+console.log(parseInt("  42abc", 10) + Number(" -7 "));
+console.log();

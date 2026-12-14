@@ -1,0 +1,7 @@
+building ghcr.io/acme/api:latest
+docker build -t ghcr.io/acme/api:latest ./api
+building ghcr.io/acme/worker:latest
+docker build -t ghcr.io/acme/worker:latest ./worker
+building ghcr.io/acme/frontend:latest
+docker build -t ghcr.io/acme/frontend:latest ./frontend
+3 images for ghcr.io/acme

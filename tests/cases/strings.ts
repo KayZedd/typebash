@@ -1,0 +1,14 @@
+const s = "  Hello, World  ";
+const t = s.trim();
+console.log(`[${t}]`, t.length);
+console.log(t.toUpperCase(), t.toLowerCase());
+console.log(t.includes("World"), t.includes("world"), t.startsWith("Hell"), t.endsWith("!"));
+console.log(t.indexOf("o"), t.indexOf("zzz"), t.indexOf(""));
+console.log(t.slice(7), t.slice(0, 5), t.slice(-6, -1), t.slice(3, 1), t.slice(-100));
+console.log(t.charAt(1), t[4]);
+console.log(t.replace("l", "L"), t.replaceAll("l", "L"), "a*b*c".replaceAll("*", "&"));
+console.log("ab".repeat(3), "x".repeat(0));
+const parts = "a,b,,c".split(",");
+console.log(parts.length, parts.join("|"));
+console.log("abc".split("").join("-"), "".split(",").length);
+console.log("one two".split(" ")[1]);

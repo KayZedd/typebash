@@ -1,0 +1,15 @@
+hello world
+count=3 ratio=20 flag=true
+concat 3 4
+[] 0
+5 0 1024 -3
+5 2 9
+false true true
+14
+abab 4
+quotes: 'single' "double" $HOME `tick` \ back
+tab	here
+newline
+42false
+35
+

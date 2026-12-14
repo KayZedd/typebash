@@ -1,0 +1,15 @@
+[package]
+name = "typebash"
+version = "0.1.0"
+edition = "2024"
+description = "Compile a typed subset of TypeScript to standalone bash scripts"
+license = "MIT"
+keywords = ["bash", "typescript", "shell", "compiler"]
+categories = ["command-line-utilities", "compilers"]
+
+[dependencies]
+oxc_allocator = "0.162.0"
+oxc_ast = "0.162.0"
+oxc_ast_visit = "0.162.0"
+oxc_parser = "0.162.0"
+oxc_span = "0.162.0"
