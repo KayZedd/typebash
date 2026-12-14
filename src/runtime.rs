@@ -91,10 +91,70 @@ pub const HELPERS: &[(&str, &str)] = &[
     (
         "__tb_parse_int",
         r#"__tb_parse_int() {
-    if [[ $1 =~ ^[[:space:]]*([+-]?)([0-9]+) ]]; then
-        __ret=$((${BASH_REMATCH[1]}10#${BASH_REMATCH[2]}))
-    else
+    local s=$1 b=$2 sign="" digits=0123456789abcdefghijklmnopqrstuvwxyz lo n=0
+    s=${s#"${s%%[![:space:]]*}"}
+    if [[ $s == [+-]* ]]; then
+        sign=${s:0:1}
+        s=${s:1}
+    fi
+    if [[ ($b == 0 || $b == 16) && $s == 0[xX]* ]]; then
+        b=16
+        s=${s:2}
+    elif ((b == 0)); then
+        b=10
+    fi
+    digits=${digits:0:b}
+    lo=${s,,}
+    while [[ -n ${lo:n:1} && $digits == *"${lo:n:1}"* ]]; do
+        n=$((n + 1))
+    done
+    if ((n == 0)); then
         printf 'typebash: parseInt: not a number: %s\n' "$1" >&2
+        exit 1
+    fi
+    __ret=$((${sign}${b}#${s:0:n}))
+}"#,
+    ),
+    (
+        "__tb_replace",
+        r#"__tb_replace() {
+    local s=$1 p=$2 r=$3 all=$4 out="" k=0 at rest head x c
+    while rest=${s:k}; [[ $rest == *"$p"* ]]; do
+        head=${rest%%"$p"*}
+        at=$((k + ${#head}))
+        out+=$head
+        # JavaScript replacement patterns: $$ $& $` $'
+        x=$r
+        while [[ $x == *'$'* ]]; do
+            out+=${x%%'$'*}
+            x=${x#*'$'}
+            c=${x:0:1}
+            case $c in
+                '$') out+='$' ;;
+                '&') out+=$p ;;
+                '`') out+=${s:0:at} ;;
+                "'") out+=${s:at+${#p}} ;;
+                *) out+='$'; c="" ;;
+            esac
+            x=${x:${#c}}
+        done
+        out+=$x
+        k=$((at + ${#p}))
+        [[ $all == 1 ]] || break
+        if [[ -z $p ]]; then
+            ((k < ${#s})) || break
+            out+=${s:k:1}
+            k=$((k + 1))
+        fi
+    done
+    __ret=$out${s:k}
+}"#,
+    ),
+    (
+        "__tb_slot",
+        r#"__tb_slot() {
+    if (($2 < 0 || $2 > $1)); then
+        printf 'typebash: array index %s is outside 0..%s; bash arrays cannot have gaps\n' "$2" "$1" >&2
         exit 1
     fi
 }"#,

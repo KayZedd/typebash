@@ -324,7 +324,8 @@ impl<'a> Visit<'a> for Names {
 }
 
 /// What a function body changes directly: names it assigns, updates or
-/// pushes to, and the functions it calls.
+/// pushes to, and the functions it calls. A change to the elements of array
+/// `a` is also recorded as `a[]`, and a new value for the variable as `a=`.
 #[derive(Default)]
 struct Effects {
     writes: HashSet<String>,
@@ -336,10 +337,12 @@ impl<'a> Visit<'a> for Effects {
         match &it.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 self.writes.insert(id.name.to_string());
+                self.writes.insert(format!("{}=", id.name));
             }
             AssignmentTarget::ComputedMemberExpression(m) => {
                 if let Expression::Identifier(id) = &m.object {
                     self.writes.insert(id.name.to_string());
+                    self.writes.insert(format!("{}[]", id.name));
                 }
             }
             _ => {}
@@ -350,10 +353,12 @@ impl<'a> Visit<'a> for Effects {
         match &it.argument {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 self.writes.insert(id.name.to_string());
+                self.writes.insert(format!("{}=", id.name));
             }
             SimpleAssignmentTarget::ComputedMemberExpression(m) => {
                 if let Expression::Identifier(id) = &m.object {
                     self.writes.insert(id.name.to_string());
+                    self.writes.insert(format!("{}[]", id.name));
                 }
             }
             _ => {}
@@ -370,6 +375,7 @@ impl<'a> Visit<'a> for Effects {
                     && matches!(m.property.name.as_str(), "push" | "pop")
                 {
                     self.writes.insert(id.name.to_string());
+                    self.writes.insert(format!("{}[]", id.name));
                 }
             }
             _ => {}
@@ -485,6 +491,29 @@ fn top_prec(s: &str) -> Option<u8> {
         }
     }
     low
+}
+
+/// Variables an array expression may evaluate to without copying.
+fn array_sources<'a>(e: &'a Expression) -> Vec<&'a str> {
+    match e {
+        Expression::Identifier(id) => vec![id.name.as_str()],
+        Expression::ParenthesizedExpression(p) => array_sources(&p.expression),
+        Expression::ConditionalExpression(c) => {
+            let mut v = array_sources(&c.consequent);
+            v.extend(array_sources(&c.alternate));
+            v
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The bash reference to positional parameter `n`: `$10` would be `${1}0`.
+fn positional(n: usize) -> String {
+    if n < 10 {
+        format!("${n}")
+    } else {
+        format!("${{{n}}}")
+    }
 }
 
 /// Parenthesizes `s` for use as the operand of a unary operator.
@@ -616,6 +645,9 @@ pub struct Compiler {
     /// expression itself: reads written earlier in the source are copied first.
     hazards: Vec<(u32, String)>,
     depth: usize,
+    /// The logical expression about to be lowered is read only for its
+    /// truth, so its operands may have different types.
+    cond: bool,
 }
 
 impl Compiler {
@@ -647,6 +679,7 @@ impl Compiler {
             passes_arrays: false,
             writes: function_writes(program),
             hazards: Vec::new(),
+            cond: false,
             depth: 0,
         };
 
@@ -1040,7 +1073,15 @@ impl Compiler {
     // ---- expressions ----
 
     fn lower(&mut self, e: &Expression) -> R<Val> {
+        let cond = std::mem::take(&mut self.cond);
+        self.cond = cond && matches!(e.without_parentheses(), Expression::LogicalExpression(_));
         self.root(e, |s| s.lower_inner(e))
+    }
+
+    /// Lowers an expression used only as a condition.
+    fn lower_cond(&mut self, e: &Expression) -> R<Val> {
+        self.cond = true;
+        self.lower(e)
     }
 
     /// Runs `f` for a whole expression, with its user calls known in advance.
@@ -1244,7 +1285,7 @@ impl Compiler {
 
     fn unary(&mut self, u: &UnaryExpression) -> R<Val> {
         match u.operator {
-            UnaryOperator::LogicalNot => match self.lower(&u.argument)? {
+            UnaryOperator::LogicalNot => match self.lower_cond(&u.argument)? {
                 Val::Num(a) | Val::Bool(a) => Ok(Val::Bool(format!("!{}", paren(&a)))),
                 v => {
                     let c = self.test(v, u.argument.span())?;
@@ -1253,8 +1294,13 @@ impl Compiler {
             },
             UnaryOperator::UnaryNegation => {
                 let a = self.num(&u.argument)?;
-                Ok(Val::Num(if is_int(&a) && !a.starts_with('-') {
+                Ok(Val::Num(if a == "0" {
+                    a
+                } else if is_int(&a) && !a.starts_with('-') {
                     format!("-{a}")
+                } else if a.starts_with(['-', '+']) {
+                    // `--x` would be a decrement in bash.
+                    format!("-({a})")
                 } else {
                     format!("-{}", paren(&a))
                 }))
@@ -1355,12 +1401,17 @@ impl Compiler {
     }
 
     fn logical(&mut self, l: &LogicalExpression) -> R<Val> {
+        let cond = std::mem::take(&mut self.cond);
         if l.operator == LogicalOperator::Coalesce {
             return self.coalesce(l);
         }
         let and = l.operator == LogicalOperator::And;
+        self.cond = cond;
         let lv = self.lower(&l.left)?;
-        let (rp, rv) = self.capture(|s| s.lower(&l.right))?;
+        let (rp, rv) = self.capture(|s| {
+            s.cond = cond;
+            s.lower(&l.right)
+        })?;
         let (ls, rs) = (l.left.span(), l.right.span());
         match (lv.ty(), rv.ty()) {
             (Some(Ty::Bool), Some(Ty::Bool)) => {
@@ -1404,9 +1455,18 @@ impl Compiler {
                     .push(format!("if {c}; then {}; fi", then.join("; ")));
                 Ok(value)
             }
-            (Some(Ty::Str | Ty::Num | Ty::Bool), Some(Ty::Str | Ty::Num | Ty::Bool)) => {
+            (Some(Ty::Str | Ty::Num | Ty::Bool), Some(Ty::Str | Ty::Num | Ty::Bool)) if cond => {
                 self.test_logical(and, lv, rp, rv, ls, rs)
             }
+            (Some(a), Some(b)) if a != b => err(
+                l.span,
+                format!(
+                    "`{}` of {} and {} gives one of the two values; use a ternary, or use it only as a condition",
+                    l.operator.as_str(),
+                    a.name(),
+                    b.name()
+                ),
+            ),
             _ => err(
                 l.span,
                 format!("cannot combine {} and {}", ty_name(&lv), ty_name(&rv)),
@@ -1463,7 +1523,7 @@ impl Compiler {
     }
 
     fn ternary(&mut self, c: &ConditionalExpression) -> R<Val> {
-        let tv = self.lower(&c.test)?;
+        let tv = self.lower_cond(&c.test)?;
         let (ap, av) = self.capture(|s| s.lower(&c.consequent))?;
         let (bp, bv) = self.capture(|s| s.lower(&c.alternate))?;
         if let (
@@ -1782,18 +1842,29 @@ impl Compiler {
                     "parseInt" | "Number" => {
                         let n = if name == "parseInt" { 1..=2 } else { 1..=1 };
                         self.arity(&args, n, c.span)?;
-                        if let Some(radix) = args.get(1)
-                            && !matches!(radix, Expression::NumericLiteral(r) if r.value == 10.0)
-                        {
-                            return err(radix.span(), "only radix 10 is supported");
-                        }
-                        let w = self.str_word(args[0])?;
-                        let h = if name == "parseInt" {
-                            "__tb_parse_int"
-                        } else {
-                            "__tb_number"
+                        // 0 picks 16 for a `0x` prefix and 10 otherwise.
+                        let radix = match args.get(1) {
+                            None => 0,
+                            Some(Expression::NumericLiteral(r))
+                                if r.value == 0.0
+                                    || (2.0..=36.0).contains(&r.value)
+                                        && r.value.fract() == 0.0 =>
+                            {
+                                r.value as u32
+                            }
+                            Some(r) => {
+                                return err(
+                                    r.span(),
+                                    "the radix must be a number literal from 2 to 36",
+                                );
+                            }
                         };
-                        self.helper(h, &[w.render()]);
+                        let w = self.str_word(args[0])?.render();
+                        if name == "parseInt" {
+                            self.helper("__tb_parse_int", &[w, radix.to_string()]);
+                        } else {
+                            self.helper("__tb_number", &[w]);
+                        }
                         Ok(self.ret_val(Ty::Num, direct))
                     }
                     "String" => {
@@ -2039,11 +2110,28 @@ impl Compiler {
             }
             "replace" | "replaceAll" => {
                 let p = word_of(self, 0)?;
-                let p = self.str_var(p);
                 let r = word_of(self, 1)?;
-                let r = self.str_var(r);
-                let op = if name == "replace" { "/" } else { "//" };
-                Val::Str(Word::exp(format!("${{{v}{op}\"${p}\"/\"${r}\"}}")))
+                let plain = |w: &Word| match w.0.as_slice() {
+                    [Seg::Lit(t)] => Some(t.clone()),
+                    _ => None,
+                };
+                // A known, non-empty pattern and a replacement without `$`
+                // patterns can use bash's own substitution.
+                if plain(&p).is_some_and(|t| !t.is_empty())
+                    && plain(&r).is_some_and(|t| !t.contains('$'))
+                {
+                    let p = self.str_var(p);
+                    let r = self.str_var(r);
+                    let op = if name == "replace" { "/" } else { "//" };
+                    Val::Str(Word::exp(format!("${{{v}{op}\"${p}\"/\"${r}\"}}")))
+                } else {
+                    let all = if name == "replace" { "0" } else { "1" };
+                    self.helper(
+                        "__tb_replace",
+                        &[format!("\"${v}\""), p.render(), r.render(), all.into()],
+                    );
+                    self.ret_val(Ty::Str, direct)
+                }
             }
             "slice" => {
                 let mut a = vec![format!("\"${v}\"")];
@@ -2086,6 +2174,11 @@ impl Compiler {
                 let var = self.mutable_array(obj)?;
                 if name == "pop" {
                     self.arity(args, 0..=0, span)?;
+                    // JavaScript gives undefined, which has no place in a
+                    // number or string.
+                    self.pre.push(format!(
+                        "if ((${{#{var}[@]}} == 0)); then echo 'typebash: pop() of an empty array' >&2; exit 1; fi"
+                    ));
                     let t = self.set_tmp(&format!("\"${{{var}[-1]}}\""), false);
                     self.pre.push(format!("unset '{var}[-1]'"));
                     return Ok(if elem == Ty::Num {
@@ -2225,21 +2318,21 @@ impl Compiler {
             };
             let bash = self.declare(b.name.as_str(), ty, false, Kind::Param, b.span)?;
             if ty.elem().is_some() {
-                arrays.push((bash, i + 1));
+                arrays.push((bash, positional(i + 1)));
             } else {
-                scalars.push(format!("{bash}=\"${}\"", i + 1));
+                scalars.push(format!("{bash}=\"{}\"", positional(i + 1)));
             }
         }
         // Arrays are passed by name and copied, so the caller's array never
         // changes. The copies are read before any parameter is declared, since
         // a nameref resolves to the innermost variable of that name.
         if let [(bash, pos)] = arrays.as_slice() {
-            self.line(format!("local -n __r_{bash}=${pos}"));
+            self.line(format!("local -n __r_{bash}={pos}"));
             self.line(format!("local -a {bash}=(\"${{__r_{bash}[@]}}\")"));
             self.line(format!("unset -n __r_{bash}"));
         } else {
             for (k, (_, pos)) in arrays.iter().enumerate() {
-                self.line(format!("local -n __r=${pos}"));
+                self.line(format!("local -n __r={pos}"));
                 self.line(format!("local -a __a{k}=(\"${{__r[@]}}\")"));
                 self.line("unset -n __r");
             }
@@ -2274,7 +2367,7 @@ impl Compiler {
             Statement::ExpressionStatement(e) => self.expr_stmt(&e.expression),
             Statement::IfStatement(i) => self.if_stmt(i, false),
             Statement::WhileStatement(w) => {
-                let v = self.lower(&w.test)?;
+                let v = self.lower_cond(&w.test)?;
                 let c = self.test(v, w.test.span())?;
                 let head = std::mem::take(&mut self.pre);
                 if head.is_empty() {
@@ -2438,6 +2531,17 @@ impl Compiler {
                 Ok(())
             }
             Expression::ParenthesizedExpression(p) => self.expr_stmt(&p.expression),
+            // Popping an empty array does nothing when the value is unused.
+            Expression::CallExpression(c)
+                if c.arguments.is_empty()
+                    && let Expression::StaticMemberExpression(m) = &c.callee
+                    && m.property.name == "pop" =>
+            {
+                let var = self.mutable_array(&m.object)?;
+                self.flush();
+                self.line(format!("if ((${{#{var}[@]}})); then unset '{var}[-1]'; fi"));
+                Ok(())
+            }
             _ => {
                 let v = self.lower_direct(e)?;
                 self.flush();
@@ -2463,7 +2567,7 @@ impl Compiler {
                 Ok((var.bash.clone(), var.bash))
             }
             SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                let (a, i, elem) = self.element_target(m)?;
+                let (a, i, elem) = self.element_target(m, false)?;
                 if elem != Ty::Num {
                     return err(m.span, "cannot increment a string");
                 }
@@ -2487,7 +2591,14 @@ impl Compiler {
     }
 
     /// Array name, index (safe inside an assignment word) and element type.
-    fn element_target(&mut self, m: &ComputedMemberExpression) -> R<(String, String, Ty)> {
+    /// The index is checked at run time: an existing element, or with
+    /// `append` the next one. JavaScript would leave a gap or, for a
+    /// negative index, set a property; bash arrays cannot follow either.
+    fn element_target(
+        &mut self,
+        m: &ComputedMemberExpression,
+        append: bool,
+    ) -> R<(String, String, Ty)> {
         let a = self.mutable_array(&m.object)?;
         let Expression::Identifier(id) = &m.object else {
             unreachable!()
@@ -2504,6 +2615,17 @@ impl Compiler {
         } else {
             i
         };
+        let max = if append {
+            format!("\"${{#{a}[@]}}\"")
+        } else {
+            format!("$((${{#{a}[@]}} - 1))")
+        };
+        let at = if is_int(&i) {
+            i.clone()
+        } else {
+            format!("$(({i}))")
+        };
+        self.helper("__tb_slot", &[max, at]);
         Ok((a, i, elem))
     }
 
@@ -2547,7 +2669,7 @@ impl Compiler {
                         "the right side calls a function that changes this array; compute it in a separate statement first",
                     );
                 }
-                let (arr, i, elem) = self.element_target(m)?;
+                let (arr, i, elem) = self.element_target(m, op.is_none())?;
                 (format!("{arr}[{i}]"), format!("{arr}[{i}]"), elem)
             }
             _ => return err(a.left.span(), "unsupported assignment target"),
@@ -2592,7 +2714,7 @@ impl Compiler {
     }
 
     fn if_stmt(&mut self, i: &IfStatement, elif: bool) -> R<()> {
-        let v = self.lower(&i.test)?;
+        let v = self.lower_cond(&i.test)?;
         let c = self.test(v, i.test.span())?;
         // An `else if` whose condition needs setup becomes `else` + `if`, so the
         // setup does not run inside the condition list, where `set -e` is off.
@@ -2657,7 +2779,7 @@ impl Compiler {
             let test = match &f.test {
                 None => String::new(),
                 Some(t) => {
-                    let v = s.lower(t)?;
+                    let v = s.lower_cond(t)?;
                     match v {
                         Val::Num(a) | Val::Bool(a) => a,
                         _ => {
@@ -2709,12 +2831,32 @@ impl Compiler {
                 let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else {
                     return err(a.span, "unsupported assignment target");
                 };
+                use AssignmentOperator as Op;
                 let var = self.assignable(id)?;
-                if var.ty != Ty::Num || a.operator == AssignmentOperator::Division {
+                if var.ty != Ty::Num {
                     return err(a.span, "for loop updates must be integer arithmetic");
                 }
                 let r = self.num(&a.right)?;
-                Ok(format!("{} {} {r}", var.bash, a.operator.as_str()))
+                let x = &var.bash;
+                Ok(match a.operator {
+                    Op::Assign
+                    | Op::Addition
+                    | Op::Subtraction
+                    | Op::Multiplication
+                    | Op::Remainder => {
+                        format!("{x} {} {r}", a.operator.as_str())
+                    }
+                    Op::Exponential => format!("{x} = {x} ** {}", operand(&r, "**", true)),
+                    _ => {
+                        return err(
+                            a.span,
+                            format!(
+                                "`{}` is not supported in a for loop update; use +=, -=, *=, %=, **= or =",
+                                a.operator.as_str()
+                            ),
+                        );
+                    }
+                })
             }
             Expression::SequenceExpression(s) => {
                 let parts: R<Vec<String>> =
@@ -2741,8 +2883,35 @@ impl Compiler {
         let BindingPattern::BindingIdentifier(id) = &decl.id else {
             return err(decl.span, "destructuring is not supported");
         };
+        // JavaScript reads the array element by element, so changes made by
+        // the body are seen: such a loop walks the array by index.
+        let mut live = false;
+        if let Expression::Identifier(a) = f.right.without_parentheses() {
+            let mut fx = Effects::default();
+            fx.visit_statement(&f.body);
+            let does = |key: String| {
+                fx.writes.contains(&key)
+                    || fx
+                        .calls
+                        .iter()
+                        .any(|c| self.writes.get(c).is_some_and(|w| w.contains(&key)))
+            };
+            live = does(format!("{}[]", a.name));
+            if live && does(format!("{}=", a.name)) {
+                return err(
+                    f.right.span(),
+                    format!(
+                        "the loop both changes and reassigns `{0}`; iterate over a copy: for (... of [...{0}])",
+                        a.name
+                    ),
+                );
+            }
+        }
         let v = self.lower(&f.right)?;
-        let Val::Arr { elem, items, .. } = v else {
+        let Val::Arr {
+            elem, items, var, ..
+        } = v
+        else {
             return err(f.right.span(), "for...of needs an array");
         };
         let elem = elem.unwrap_or(Ty::Str);
@@ -2750,10 +2919,22 @@ impl Compiler {
         self.scopes.push(HashMap::new());
         let konst = d.kind == VariableDeclarationKind::Const;
         let bash = self.declare(id.name.as_str(), elem, konst, Kind::Local, id.span)?;
-        if self.in_fn() {
-            self.line(format!("local {bash}"));
+        if live && let Some(a) = var {
+            let i = self.decl_tmp(false);
+            self.flush();
+            if self.in_fn() {
+                self.line(format!("local {bash}"));
+            }
+            self.line(format!("for (({i} = 0; {i} < ${{#{a}[@]}}; {i}++)); do"));
+            self.indent += 1;
+            self.line(format!("{bash}=\"${{{a}[{i}]}}\""));
+            self.indent -= 1;
+        } else {
+            if self.in_fn() {
+                self.line(format!("local {bash}"));
+            }
+            self.line(format!("for {bash} in {items}; do"));
         }
-        self.line(format!("for {bash} in {items}; do"));
         self.body(|s| s.stmt(&f.body))?;
         self.line("done");
         self.scopes.pop();
@@ -2781,10 +2962,9 @@ impl Compiler {
                     var: Some(_),
                     ..
                 } = &v
-                    && let Expression::Identifier(id) = e
-                    && self
-                        .lookup(id.name.as_str())
-                        .is_some_and(|v| v.kind != Kind::Local)
+                    && array_sources(e)
+                        .iter()
+                        .any(|name| self.lookup(name).is_some_and(|v| v.kind != Kind::Local))
                 {
                     return err(
                         e.span(),

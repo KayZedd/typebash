@@ -93,6 +93,9 @@ imports other than `"typebash"`. Use a `for...of` loop where you would reach for
 ## Behaviour to keep in mind
 
 - Reading outside an array, including a negative index, stops the script; check `.length` first.
+  Writes must hit an existing index or `.length` (no gaps); the value of `pop()` on an empty
+  array stops the script.
+- `a && b` / `a || b` with different types only work as conditions; for a value write a ternary.
 - Lengths count characters in the current locale.
 - `Number()`/`parseInt()` of a non-number stops the script (no `NaN`); numbers are 64-bit integers.
 - `${value}` is one argument, but a value starting with `-` is still an option: write

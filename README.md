@@ -154,9 +154,14 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
 - String lengths and offsets count characters in the current locale, not
   UTF-16 code units.
 - Reading outside an array, including a negative index, stops the script, where
-  JavaScript gives `undefined`. `charAt` and `s[i]` outside a string give `""`.
-- Numbers are 64-bit integers. `Number("abc")` and `parseInt` of a non-number stop the
-  script instead of giving `NaN`; `"x".repeat(-1)` stops it with a `RangeError`.
+  JavaScript gives `undefined`. So does writing past its end or at a negative index,
+  where JavaScript leaves a gap, and using the value of `pop()` on an empty array.
+  `charAt` and `s[i]` outside a string give `""`.
+- `a && b` and `a || b` with operands of different types work as conditions; as a value,
+  write a ternary.
+- Numbers are 64-bit integers. `Number()` takes decimal integers only; it and `parseInt`
+  stop the script on a non-number instead of giving `NaN`. `"x".repeat(-1)` stops it with a
+  `RangeError`. A `parseInt` radix must be a number literal.
 - Interpolation inside a heredoc body is an error; use a here-string, `cat <<< ${text}`.
 - One file per script; imports other than `typebash` are not supported yet.
 
