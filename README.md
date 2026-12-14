@@ -72,6 +72,9 @@ cargo install typebash
 typebash types > typebash.d.ts   # declarations for tsc and your editor
 ```
 
+Or download a binary for Linux or macOS (x86-64, ARM64) from
+[releases](https://github.com/KayZedd/typebash/releases).
+
 ## Usage
 
 ```sh
