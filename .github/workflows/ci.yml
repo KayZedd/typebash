@@ -18,6 +18,7 @@ jobs:
           fi
           cargo build --locked
           python3 tests/sandbox.py
+          python3 tests/differential/test_runner.py
       - name: ShellCheck the generated scripts
         run: |
           mkdir -p out

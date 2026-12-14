@@ -11,7 +11,7 @@ CASES = ROOT / "tests/scenarios"
 COMPILER = ROOT / "target/debug/typebash"
 
 
-def command(script, work, case):
+def namespace(script, work, case):
     cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
            "--clearenv", "--ro-bind", "/usr", "/usr", "--dev", "/dev"]
     for path in ("/bin", "/lib", "/lib64"):
@@ -22,7 +22,13 @@ def command(script, work, case):
         cmd.extend(["--setenv", key, value])
     return cmd + [
         "--ro-bind", script, "/case.sh", "--bind", work, "/work",
-        "--remount-ro", "/", "--chdir", "/work", "--",
+        "--remount-ro", "/", "--chdir", "/work",
+    ]
+
+
+def command(script, work, case):
+    return namespace(script, work, case) + [
+        "--",
         "prlimit", "--cpu=1", "--fsize=1048576", "--as=268435456", "--",
         "bash", "--noprofile", "--norc", "/case.sh", *case.get("args", []),
     ]
