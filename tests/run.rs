@@ -141,3 +141,78 @@ fn types_prints_the_declarations() {
         fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("typebash.d.ts")).unwrap()
     );
 }
+
+/// Strings built from shell metacharacters survive every place a
+/// template can put them. The generator is seeded, so failures reproduce.
+#[test]
+fn interpolation_round_trips() {
+    const CHARS: &[&str] = &[
+        "$", "`", "'", "\"", "\\", "*", "?", "[", "]", "{", "}", "(", ")", ";", "&", "|", "<", ">",
+        "~", "#", "!", " ", "\t", "\n", "\u{1}", "%", "=", ",", "-", "a", "é", "😀", "$(", "${",
+        "\\n", "-n", "--",
+    ];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut items = vec![String::new()];
+    for _ in 0..80 {
+        let len = next() % 12;
+        let s: String = (0..=len)
+            .map(|_| CHARS[(next() % CHARS.len() as u64) as usize])
+            .collect();
+        items.push(s);
+    }
+    let literal = |s: &str| {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            if c.is_ascii_alphanumeric() || c == ' ' {
+                out.push(c);
+            } else {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+        }
+        out + "\""
+    };
+    let list: Vec<String> = items.iter().map(|s| literal(s)).collect();
+    let source = format!(
+        r#"import {{ $ }} from "typebash";
+const xs: string[] = [{}];
+let bad = 0;
+for (const x of xs) {{
+  const want = [x + ".", "pre " + x + " post.", "q" + x + "q.", "./" + x + "/z.", x + "|.", x + "|."];
+  const got = [
+    $`printf '%s.' ${{x}}`,
+    $`printf '%s.' "pre ${{x}} post"`,
+    $`printf '%s.' 'q${{x}}q'`,
+    $`printf '%s.' ./${{x}}/z`,
+    $`printf '%s.' "$(printf '%s|' ${{x}})"`,
+    $`printf '%s.' "$(printf '%s|' "${{x}}")"`,
+  ];
+  for (let i = 0; i < want.length; i++) {{
+    if (got[i] !== want[i]) {{
+      bad++;
+      console.log(`context ${{i}}: [${{x}}] gave [${{got[i]}}]`);
+    }}
+  }}
+}}
+console.log(`bad ${{bad}}`);
+"#,
+        list.join(", ")
+    );
+    let script =
+        typebash::compile(&source).unwrap_or_else(|e| panic!("{}", e.render("fuzz.ts", &source)));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fuzz.sh");
+    fs::write(&path, &script).unwrap();
+    let out = Command::new("bash").arg(&path).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.ends_with("bad 0\n"),
+        "{stdout}{}--- script {}",
+        String::from_utf8_lossy(&out.stderr),
+        path.display()
+    );
+}

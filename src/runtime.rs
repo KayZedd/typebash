@@ -103,6 +103,10 @@ pub const HELPERS: &[(&str, &str)] = &[
         "__tb_repeat",
         r#"__tb_repeat() {
     local out="" i
+    if (($2 < 0)); then
+        echo "RangeError: Invalid count value: $2" >&2
+        exit 1
+    fi
     for ((i = 0; i < $2; i++)); do
         out+=$1
     done

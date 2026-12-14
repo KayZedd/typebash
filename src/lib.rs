@@ -2,6 +2,7 @@
 
 mod compile;
 mod runtime;
+mod shell;
 mod word;
 
 use oxc_allocator::Allocator;

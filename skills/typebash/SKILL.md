@@ -92,7 +92,10 @@ imports other than `"typebash"`. Use a `for...of` loop where you would reach for
 
 ## Behaviour to keep in mind
 
-- Reading past the end of an array stops the script (`set -u`); check `.length` first.
+- Reading outside an array, including a negative index, stops the script; check `.length` first.
 - Lengths count characters in the current locale.
-- Calls inside one expression run before the rest of it is read; split into separate statements
-  when a call changes a variable the same expression reads.
+- `Number()`/`parseInt()` of a non-number stops the script (no `NaN`); numbers are 64-bit integers.
+- `${value}` is one argument, but a value starting with `-` is still an option: write
+  `` $`rm -- ${file}` ``.
+- In `$(( ))` and `[[ ]]` only numbers interpolate; test strings with `` ok`test -n ${s}` `` or
+  compare in TypeScript. Heredoc bodies take no interpolation; use `` $`cat <<< ${text}` ``.

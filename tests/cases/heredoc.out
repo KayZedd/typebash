@@ -1,0 +1,4 @@
+<a  b* $HOME> 3
+a  b* $HOME
+literal $HOME
+after a  b* $HOME

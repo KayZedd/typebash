@@ -12,6 +12,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::Error;
 use crate::runtime;
+use crate::shell::{Ctx, Lexer};
 use crate::word::{Seg, Word};
 
 type R<T> = Result<T, Error>;
@@ -322,6 +323,114 @@ impl<'a> Visit<'a> for Names {
     }
 }
 
+/// What a function body changes directly: names it assigns, updates or
+/// pushes to, and the functions it calls.
+#[derive(Default)]
+struct Effects {
+    writes: HashSet<String>,
+    calls: HashSet<String>,
+}
+
+impl<'a> Visit<'a> for Effects {
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        match &it.left {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                self.writes.insert(id.name.to_string());
+            }
+            AssignmentTarget::ComputedMemberExpression(m) => {
+                if let Expression::Identifier(id) = &m.object {
+                    self.writes.insert(id.name.to_string());
+                }
+            }
+            _ => {}
+        }
+        walk::walk_assignment_expression(self, it);
+    }
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        match &it.argument {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                self.writes.insert(id.name.to_string());
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(m) => {
+                if let Expression::Identifier(id) = &m.object {
+                    self.writes.insert(id.name.to_string());
+                }
+            }
+            _ => {}
+        }
+        walk::walk_update_expression(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        match &it.callee {
+            Expression::Identifier(id) => {
+                self.calls.insert(id.name.to_string());
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(id) = &m.object
+                    && matches!(m.property.name.as_str(), "push" | "pop")
+                {
+                    self.writes.insert(id.name.to_string());
+                }
+            }
+            _ => {}
+        }
+        walk::walk_call_expression(self, it);
+    }
+}
+
+/// Every name each function may change, through the functions it calls too.
+fn function_writes(program: &Program) -> HashMap<String, HashSet<String>> {
+    let mut direct: HashMap<String, Effects> = HashMap::new();
+    for stmt in &program.body {
+        if let Statement::FunctionDeclaration(f) = stmt
+            && let (Some(id), Some(body)) = (&f.id, &f.body)
+        {
+            let mut e = Effects::default();
+            e.visit_function_body(body);
+            direct.insert(id.name.to_string(), e);
+        }
+    }
+    let mut writes: HashMap<String, HashSet<String>> = direct
+        .iter()
+        .map(|(k, e)| (k.clone(), e.writes.clone()))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (name, e) in &direct {
+            let mut add = HashSet::new();
+            for callee in &e.calls {
+                if let Some(w) = writes.get(callee) {
+                    add.extend(w.iter().cloned());
+                }
+            }
+            let mine = writes.get_mut(name).unwrap();
+            let before = mine.len();
+            mine.extend(add);
+            changed |= mine.len() != before;
+        }
+        if !changed {
+            return writes;
+        }
+    }
+}
+
+/// Start offsets and names of the calls to user functions in an expression.
+struct Calls<'f> {
+    funcs: &'f HashMap<String, HashSet<String>>,
+    found: Vec<(u32, String)>,
+}
+
+impl<'a> Visit<'a> for Calls<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Expression::Identifier(id) = &it.callee
+            && self.funcs.contains_key(id.name.as_str())
+        {
+            self.found.push((it.span.start, id.name.to_string()));
+        }
+        walk::walk_call_expression(self, it);
+    }
+}
+
 fn is_ident(e: &Expression, name: &str) -> bool {
     matches!(e, Expression::Identifier(id) if id.name.as_str() == name)
 }
@@ -403,16 +512,6 @@ fn operand(s: &str, op: &str, right: bool) -> String {
     }
 }
 
-/// A substring offset: `${v:-1:1}` would be a default value, so anything but
-/// a plain name or non-negative literal is parenthesized.
-fn offset(s: &str) -> String {
-    if valid_ident(s) || s.bytes().all(|c| c.is_ascii_digit()) {
-        s.to_string()
-    } else {
-        format!("({s})")
-    }
-}
-
 /// True when arithmetic text is one parameter expansion, usable as a word.
 fn is_expansion(s: &str) -> bool {
     s.starts_with("${") && s[2..].find('}') == Some(s.len() - 3)
@@ -422,6 +521,24 @@ fn is_expansion(s: &str) -> bool {
 fn is_element(s: &str) -> bool {
     s.find('[')
         .is_some_and(|open| valid_ident(&s[..open]) && s.ends_with(']') && top_prec(s).is_none())
+}
+
+/// A non-negative integer literal.
+fn is_index(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// `${v:i:1}`, empty for a negative `i` as in JavaScript (bash counts from the end).
+fn char_at(v: &str, i: &str) -> String {
+    if is_index(i) {
+        format!("${{{v}:{i}:1}}")
+    } else {
+        format!(
+            "${{{v}:$(({} < 0 ? ${{#{v}}} : {})):1}}",
+            operand(i, "?", false),
+            operand(i, "?", true)
+        )
+    }
 }
 
 /// Groups a command so it can be an operand of `&&`, `||` or `!`.
@@ -493,6 +610,12 @@ pub struct Compiler {
     uses_bool: bool,
     /// Arrays passed to functions by name look unused to ShellCheck.
     passes_arrays: bool,
+    /// Names each user function may change.
+    writes: HashMap<String, HashSet<String>>,
+    /// User calls in the expression being lowered, which run before the
+    /// expression itself: reads written earlier in the source are copied first.
+    hazards: Vec<(u32, String)>,
+    depth: usize,
 }
 
 impl Compiler {
@@ -522,6 +645,9 @@ impl Compiler {
             uses_argv: false,
             uses_bool: false,
             passes_arrays: false,
+            writes: function_writes(program),
+            hazards: Vec::new(),
+            depth: 0,
         };
 
         for stmt in &program.body {
@@ -558,7 +684,7 @@ impl Compiler {
         if c.passes_arrays {
             header += "# Arrays are passed to functions by name.\n# shellcheck disable=SC2034\n";
         }
-        let mut sections = vec![header + "set -euo pipefail"];
+        let mut sections = vec![header + "set -euo pipefail\nshopt -s inherit_errexit"];
         if !c.helpers.is_empty() {
             let helpers: Vec<&str> = c.helpers.iter().map(|h| runtime::helper(h)).collect();
             sections.push(helpers.join("\n\n"));
@@ -914,6 +1040,60 @@ impl Compiler {
     // ---- expressions ----
 
     fn lower(&mut self, e: &Expression) -> R<Val> {
+        self.root(e, |s| s.lower_inner(e))
+    }
+
+    /// Runs `f` for a whole expression, with its user calls known in advance.
+    fn root<T>(&mut self, e: &Expression, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.depth > 0 {
+            return f(self);
+        }
+        self.hazards = self.calls_in(e);
+        self.depth += 1;
+        let v = f(self);
+        self.depth -= 1;
+        self.hazards.clear();
+        v
+    }
+
+    fn calls_in(&self, e: &Expression) -> Vec<(u32, String)> {
+        let mut c = Calls {
+            funcs: &self.writes,
+            found: Vec::new(),
+        };
+        c.visit_expression(e);
+        c.found
+    }
+
+    /// A user call after `end` in the current expression that may change `name`.
+    fn later_writer(&self, name: &str, end: u32) -> Option<&str> {
+        self.hazards
+            .iter()
+            .find(|(start, f)| *start >= end && self.writes[f].contains(name))
+            .map(|(_, f)| f.as_str())
+    }
+
+    /// Copies a global array read inline, when a later call may change it.
+    fn pin_arr(&mut self, obj: &Expression, v: Val) -> Val {
+        if let Expression::Identifier(id) = obj
+            && let Some(var) = self.lookup(id.name.as_str())
+            && var.kind == Kind::Global
+            && self.later_writer(id.name.as_str(), id.span.end).is_some()
+            && let Val::Arr {
+                elem: Some(elem),
+                items,
+                ..
+            } = &v
+        {
+            let (elem, items) = (*elem, items.clone());
+            let t = self.decl_tmp(true);
+            self.pre.push(format!("{t}=({items})"));
+            return Val::arr(elem, t, true);
+        }
+        v
+    }
+
+    fn lower_inner(&mut self, e: &Expression) -> R<Val> {
         match e {
             Expression::NumericLiteral(n) => {
                 if !n.value.is_finite()
@@ -955,12 +1135,12 @@ impl Compiler {
     /// Like `lower`, but a call or command result may be read straight from
     /// `__ret`/`__reta`/`$(...)` because nothing else runs before it is used.
     fn lower_direct(&mut self, e: &Expression) -> R<Val> {
-        match e {
-            Expression::CallExpression(c) => self.call(c, true),
-            Expression::TaggedTemplateExpression(t) => self.tagged(t, true),
-            Expression::ParenthesizedExpression(p) => self.lower_direct(&p.expression),
-            _ => self.lower(e),
-        }
+        self.root(e, |s| match e {
+            Expression::CallExpression(c) => s.call(c, true),
+            Expression::TaggedTemplateExpression(t) => s.tagged(t, true),
+            Expression::ParenthesizedExpression(p) => s.lower_direct(&p.expression),
+            _ => s.lower_inner(e),
+        })
     }
 
     fn ident(&mut self, id: &IdentifierReference) -> R<Val> {
@@ -971,8 +1151,17 @@ impl Compiler {
             }
             return err(id.span, format!("unknown name `{name}`"));
         };
-        let bash = var.bash.clone();
-        Ok(match var.ty {
+        let mut bash = var.bash.clone();
+        let ty = var.ty;
+        if var.kind == Kind::Global
+            && !var.konst
+            && matches!(ty, Ty::Num | Ty::Bool | Ty::Str)
+            && self.later_writer(name, id.span.end).is_some()
+        {
+            // JavaScript reads the value now, before the call changes it.
+            bash = self.set_tmp(&format!("\"${bash}\""), false);
+        }
+        Ok(match ty {
             Ty::Num => Val::Num(bash),
             Ty::Bool => Val::Bool(bash),
             Ty::Str => Val::Str(Word::var(bash)),
@@ -1014,6 +1203,7 @@ impl Compiler {
             match el {
                 ArrayExpressionElement::SpreadElement(s) => {
                     let v = self.lower(&s.argument)?;
+                    let v = self.pin_arr(&s.argument, v);
                     let Val::Arr {
                         elem: e,
                         items: inner,
@@ -1379,7 +1569,8 @@ impl Compiler {
         if prop != "length" {
             return err(m.property.span, format!("unsupported property `{prop}`"));
         }
-        match self.lower(&m.object)? {
+        let obj = self.lower(&m.object)?;
+        match self.pin_arr(&m.object, obj) {
             Val::Str(w) => {
                 let v = self.str_var(w);
                 Ok(Val::Num(format!("${{#{v}}}")))
@@ -1394,22 +1585,35 @@ impl Compiler {
 
     fn index(&mut self, m: &ComputedMemberExpression) -> R<Val> {
         let obj = self.lower(&m.object)?;
+        let obj = self.pin_arr(&m.object, obj);
         match obj {
             Val::Arr {
                 elem: Some(elem), ..
             } => {
                 let a = self.arr_var(&obj);
                 let i = self.num(&m.expression)?;
-                Ok(if elem == Ty::Num {
-                    Val::Num(format!("{a}[{i}]"))
+                // `${a[i]}`, not `a[i]`: arithmetic reads a missing element as 0
+                // even under `set -u`. A negative index would count from the end.
+                let i = if is_index(&i) {
+                    i
                 } else {
-                    Val::Str(Word::exp(format!("${{{a}[{i}]}}")))
+                    format!(
+                        "{} < 0 ? ${{#{a}[@]}} : {}",
+                        operand(&i, "?", false),
+                        operand(&i, "?", true)
+                    )
+                };
+                let read = format!("${{{a}[{i}]}}");
+                Ok(if elem == Ty::Num {
+                    Val::Num(read)
+                } else {
+                    Val::Str(Word::exp(read))
                 })
             }
             Val::Str(w) => {
                 let v = self.str_var(w);
                 let i = self.num(&m.expression)?;
-                Ok(Val::Str(Word::exp(format!("${{{v}:{}:1}}", offset(&i)))))
+                Ok(Val::Str(Word::exp(char_at(&v, &i))))
             }
             other => err(m.span, format!("cannot index {}", ty_name(&other))),
         }
@@ -1452,11 +1656,14 @@ impl Compiler {
         // Characters that mean the same inside and outside double quotes.
         let plain = |c: char| c.is_ascii_alphanumeric() || "_./:@%+,-".contains(c);
         let mut cmd = String::new();
-        let mut quote = Quote::None;
+        let mut lexer = Lexer::default();
         let mut open: Option<Word> = None;
         for (i, part) in q.quasis.iter().enumerate() {
             let mut raw = part.value.raw.as_str();
             let next = q.expressions.get(i);
+            lexer.feed(raw);
+            let ctx = lexer.ctx();
+            let word_level = matches!(ctx, Ctx::Command | Ctx::Subst);
             if let Some(w) = open.as_mut() {
                 let n = raw.find(|c| !plain(c)).unwrap_or(raw.len());
                 w.push(Word::lit(&raw[..n]));
@@ -1465,11 +1672,10 @@ impl Compiler {
                     cmd.push_str(&open.take().unwrap().render());
                 }
             }
-            quote = quote.after(raw);
             // A plain prefix of the next interpolation joins it only after a
             // word break: `~/${x}` and `a=${x}` keep their unquoted meaning.
             let mut lead = "";
-            if next.is_some() && open.is_none() && quote == Quote::None {
+            if next.is_some() && open.is_none() && word_level {
                 let n = raw.rfind(|c| !plain(c)).map_or(0, |k| k + 1);
                 if n == 0 && cmd.is_empty() || raw[..n].ends_with(char::is_whitespace) {
                     lead = &raw[n..];
@@ -1479,19 +1685,8 @@ impl Compiler {
             cmd.push_str(raw);
             let Some(e) = next else { continue };
             let v = self.lower(e)?;
-            if quote != Quote::None {
-                if let Val::Arr { .. } = v {
-                    return err(
-                        e.span(),
-                        "arrays cannot be interpolated inside quotes; use .join()",
-                    );
-                }
-                let w = self.word(v, e.span())?;
-                if quote == Quote::Double {
-                    cmd.push_str(&w.render_inner());
-                } else {
-                    cmd.push_str(&format!("'{}'", w.render()));
-                }
+            if !word_level {
+                cmd.push_str(&self.embed(ctx, v, e.span())?);
                 continue;
             }
             match v {
@@ -1523,14 +1718,47 @@ impl Compiler {
         if let Some(w) = open {
             cmd.push_str(&w.render());
         }
-        if quote != Quote::None {
-            return err(q.span, "unterminated quote in command");
+        if !lexer.closed() {
+            return err(
+                q.span,
+                "unterminated quote, substitution, test or heredoc in command",
+            );
         }
         let cmd = cmd.trim().to_string();
         if cmd.is_empty() {
             return err(q.span, "empty command");
         }
         Ok(cmd)
+    }
+
+    /// An interpolation inside quotes, arithmetic or a test, as shell text.
+    fn embed(&mut self, ctx: Ctx, v: Val, span: Span) -> R<String> {
+        if let Val::Arr { .. } = v {
+            return err(
+                span,
+                "arrays can only be separate command arguments; use .join()",
+            );
+        }
+        let numeric = matches!(v, Val::Num(_) | Val::Bool(_) | Val::Test(_));
+        match ctx {
+            Ctx::Double => Ok(self.word(v, span)?.render_inner()),
+            Ctx::Single => Ok(format!("'{}'", self.word(v, span)?.render())),
+            Ctx::Arith if numeric => Ok(self.word(v, span)?.render_inner()),
+            Ctx::Arith => err(
+                span,
+                "only numbers can be interpolated into shell arithmetic, where a string would run as code",
+            ),
+            Ctx::Test if numeric => Ok(self.word(v, span)?.render()),
+            Ctx::Test => err(
+                span,
+                "strings cannot be interpolated into [[ ]], where they can run as code; use ok`test ...` or compare in TypeScript",
+            ),
+            Ctx::Heredoc => err(
+                span,
+                "interpolation in a heredoc body is not supported; pass the text as a here-string: cat <<< ${text}",
+            ),
+            Ctx::Command | Ctx::Subst => unreachable!(),
+        }
     }
 
     fn call(&mut self, c: &CallExpression, direct: bool) -> R<Val> {
@@ -1834,7 +2062,7 @@ impl Compiler {
                 let Val::Num(i) = &words[0] else {
                     unreachable!()
                 };
-                Val::Str(Word::exp(format!("${{{v}:{}:1}}", offset(i))))
+                Val::Str(Word::exp(char_at(&v, i)))
             }
             _ => unreachable!(),
         })
@@ -2203,9 +2431,8 @@ impl Compiler {
                 self.line(format!("{target}=$(({cur} {op} 1))"));
                 Ok(())
             }
-            Expression::TaggedTemplateExpression(t) if matches!(&t.tag, Expression::Identifier(id) if matches!(id.name.as_str(), "$" | "ok")) =>
-            {
-                let cmd = self.command(&t.quasi)?;
+            Expression::TaggedTemplateExpression(t) if is_ident(&t.tag, "$") => {
+                let cmd = self.root(e, |s| s.command(&t.quasi))?;
                 self.flush();
                 self.line(cmd);
                 Ok(())
@@ -2217,7 +2444,7 @@ impl Compiler {
                 if let Val::Test(c) = v {
                     // Keep side effects of the test command, ignore its status.
                     if !c.starts_with("[[") && !c.starts_with("((") {
-                        self.line(format!("{c} || true"));
+                        self.line(format!("{} || true", group(&c)));
                     }
                 }
                 Ok(())
@@ -2302,25 +2529,51 @@ impl Compiler {
                 );
             }
         };
-        let (target, cur, ty) = match &a.left {
+        let writers = self.calls_in(&a.right);
+        let changes =
+            |c: &Self, name: &str| writers.iter().any(|(_, f)| c.writes[f].contains(name));
+        let (target, mut cur, ty) = match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let var = self.assignable(id)?;
                 (var.bash.clone(), var.bash, var.ty)
             }
             AssignmentTarget::ComputedMemberExpression(m) => {
+                if op.is_some()
+                    && let Expression::Identifier(id) = &m.object
+                    && changes(self, id.name.as_str())
+                {
+                    return err(
+                        a.span,
+                        "the right side calls a function that changes this array; compute it in a separate statement first",
+                    );
+                }
                 let (arr, i, elem) = self.element_target(m)?;
                 (format!("{arr}[{i}]"), format!("{arr}[{i}]"), elem)
             }
             _ => return err(a.left.span(), "unsupported assignment target"),
         };
+        if op.is_some()
+            && let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left
+            && changes(self, id.name.as_str())
+        {
+            // JavaScript reads the target before running the right side.
+            cur = self.set_tmp(&format!("\"${cur}\""), false);
+        }
         let subst = matches!(a.right, Expression::TaggedTemplateExpression(_));
         let v = self.lower_direct(&a.right)?;
         self.expect(&v, ty, a.right.span())?;
         match (op, v) {
             (None, v) => self.store(&target, v, false, subst, a.span),
-            (Some("+"), Val::Str(w)) => {
+            (Some("+"), Val::Str(w)) if cur == target => {
                 self.flush();
                 self.line(format!("{target}+={}", w.render()));
+                Ok(())
+            }
+            (Some("+"), Val::Str(w)) => {
+                let mut joined = Word::var(cur);
+                joined.push(w);
+                self.flush();
+                self.line(format!("{target}={}", joined.render()));
                 Ok(())
             }
             (Some(op), Val::Num(r)) => {
@@ -2572,35 +2825,6 @@ impl Compiler {
         self.line(format!("printf 'Error: %s\\n' {} >&2", msg.render()));
         self.line("exit 1");
         Ok(())
-    }
-}
-
-/// Shell quoting state while reading the literal text of a command.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Quote {
-    None,
-    Single,
-    Double,
-}
-
-impl Quote {
-    fn after(mut self, text: &str) -> Quote {
-        let mut chars = text.chars();
-        while let Some(c) = chars.next() {
-            self = match (self, c) {
-                (Quote::Single, '\'') => Quote::None,
-                (Quote::Single, _) => Quote::Single,
-                (q, '\\') => {
-                    chars.next();
-                    q
-                }
-                (Quote::None, '\'') => Quote::Single,
-                (Quote::None, '"') => Quote::Double,
-                (Quote::Double, '"') => Quote::None,
-                (q, _) => q,
-            };
-        }
-        self
     }
 }
 
