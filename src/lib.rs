@@ -11,7 +11,7 @@ use oxc_ast::ast::Program;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-pub use load::{FileError, compile_file};
+pub use load::{FileError, compile_file, compile_stdin};
 
 /// A compile error at a byte offset into the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,12 +41,10 @@ impl Error {
     }
 }
 
-/// Compiles TypeScript source to a bash script. Local imports need the file
-/// on disk: use [`compile_file`] for them.
+/// Compiles TypeScript source to a bash script. Local imports need a
+/// folder to resolve against: use [`compile_file`] or [`compile_stdin`].
 pub fn compile(source: &str) -> Result<String, Error> {
-    let allocator = Allocator::default();
-    let program = parse(&allocator, source)?;
-    compile::Compiler::compile(&[&program], false).map_err(|(_, e)| e)
+    load::compile_source(source)
 }
 
 fn parse<'a>(allocator: &'a Allocator, source: &'a str) -> Result<Program<'a>, Error> {

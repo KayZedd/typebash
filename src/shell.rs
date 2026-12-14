@@ -13,8 +13,10 @@ pub enum Ctx {
     Arith,
     /// Inside `[[ ]]`.
     Test,
-    /// Inside a heredoc body.
+    /// Inside a heredoc body, whose delimiter is unquoted.
     Heredoc,
+    /// Inside a heredoc body with a quoted delimiter: nothing expands.
+    QuotedHeredoc,
 }
 
 struct Frame {
@@ -26,6 +28,7 @@ struct Frame {
 struct Heredoc {
     delim: String,
     strip_tabs: bool,
+    quoted: bool,
 }
 
 #[derive(Default)]
@@ -39,8 +42,12 @@ pub struct Lexer {
 
 impl Lexer {
     pub fn ctx(&self) -> Ctx {
-        if self.body.is_some() {
-            Ctx::Heredoc
+        if let Some(h) = &self.body {
+            if h.quoted {
+                Ctx::QuotedHeredoc
+            } else {
+                Ctx::Heredoc
+            }
         } else {
             self.stack.last().map_or(Ctx::Command, |f| f.ctx)
         }
@@ -173,16 +180,23 @@ impl Lexer {
             i += 1;
         }
         let mut delim = String::new();
+        let mut quoted = false;
         while let Some(&c) = cs.get(i) {
             if c.is_whitespace() || ";|&<>()".contains(c) {
                 break;
             }
-            if !"'\"\\".contains(c) {
+            if "'\"\\".contains(c) {
+                quoted = true;
+            } else {
                 delim.push(c);
             }
             i += 1;
         }
-        self.pending.push(Heredoc { delim, strip_tabs });
+        self.pending.push(Heredoc {
+            delim,
+            strip_tabs,
+            quoted,
+        });
         i
     }
 }
@@ -214,7 +228,10 @@ mod tests {
         assert_eq!(after("cat <<< "), (Ctx::Command, true));
         assert_eq!(after("cat <<EOF"), (Ctx::Command, false));
         assert_eq!(after("cat <<EOF\nhi "), (Ctx::Heredoc, false));
-        assert_eq!(after("cat <<'EOF' | wc\nhi\nEOF"), (Ctx::Heredoc, true));
+        assert_eq!(
+            after("cat <<'EOF' | wc\nhi\nEOF"),
+            (Ctx::QuotedHeredoc, true)
+        );
         assert_eq!(
             after("cat <<-EOF\n\thi\n\tEOF\necho "),
             (Ctx::Command, true)

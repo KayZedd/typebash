@@ -65,17 +65,21 @@ console.log(`built ${services.length} images at ${sha}`);
 - Types: `number` (integers only), `string`, `boolean`, `string[]`, `number[]`.
 - `let`/`const` with an initial value, `if`, `while`, `for (;;)`, `for...of`, `break`, `continue`,
   ternary, template literals, `&&`, `||`, `??`.
-- Top-level `function`s with typed parameters and return types.
+- Top-level `function`s with typed parameters and return types. Arrays are passed by
+  reference: pushing to a parameter changes the caller's array.
 - `console.log`/`error`, `process.exit`, `process.argv`, `process.env.NAME`.
-- `parseInt`, `Number`, `String`, `Math.trunc`/`abs`/`min`/`max`.
+- `parseInt` (radix 2 to 36), `Number` (also `0x`/`0o`/`0b` and exponents), `String`,
+  `Math.trunc`/`abs`/`min`/`max`.
 - String methods: `length`, `[i]`, `slice`, `indexOf`, `includes`, `startsWith`, `endsWith`,
   `split`, `replace`, `replaceAll`, `repeat`, `trim`, `toUpperCase`, `toLowerCase`.
 - Array methods: `length`, `[i]`, `push`, `pop`, `join`, `slice`, `includes`, `indexOf`,
   `[...a, ...b]`.
 
-Local imports work: `import { name } from "./lib.ts"` of `export function` / `export const`;
-the output is still one script. Not available: objects, classes, closures, `map`/`filter`/callbacks,
-async, floats, boolean arrays, npm packages, `import ... as`, default exports. Use a `for...of` loop where you would reach for `map` or `filter`.
+ES modules between local files work: named, `as`, default and `* as` imports, export lists,
+`export *` and `export * as`. Each file keeps its own names; the output is still one script.
+Use a namespace through its members (`log.info(...)`), not as a value. Not available: objects,
+classes, closures, `map`/`filter`/callbacks, async, floats, boolean arrays, npm packages. Use a
+`for...of` loop where you would reach for `map` or `filter`.
 
 ## Fixing compile errors
 
@@ -84,15 +88,16 @@ async, floats, boolean arrays, npm packages, `import ... as`, default exports. U
 | `Math.trunc(a / b)` | integer division as `Math.trunc(a / b)` |
 | `only integers` | scale to integers (cents, milliseconds) |
 | `write [...name] to copy` | `const b = [...a]` |
-| `array parameters are copies` | return a new array from the function |
 | `give x an initial value` | `let x = ""` or `let n = 0` |
 | `shadowing is not supported` | a different name for the inner variable |
 | `` `<` needs numbers `` | compare strings with `===` / `!==` only |
 | `an array must be a separate argument` | `${xs.join(" ")}` or a space around `${xs}` |
 | `only imports from "typebash" and from relative paths` | copy what you need from the package into a local file |
-| `is also declared at the top of` | rename one of the two top-level names |
-| `changes this array` / `assigns it a new array` | call the function in its own statement first, then use the array |
-| `bash passes arrays by value` | read the global inside the function instead of passing it |
+| `changes this array` / `assigns it a new array` / `may assign this array a new value` | call the function in its own statement first, then use the array |
+| `not a choice between arrays` | `if (c) f(a); else f(b);` |
+| `is not exported by` | add `export` to the declaration in that file, or fix the name |
+| `the namespace itself is not a value` | use a member: `ns.name` |
+| `a heredoc with a quoted delimiter` | leave the delimiter unquoted: `<<EOF` |
 | `loop over it by name` | `for (const x of a)` instead of a ternary or call as the source |
 
 ## Behaviour to keep in mind
@@ -101,9 +106,10 @@ async, floats, boolean arrays, npm packages, `import ... as`, default exports. U
   Writes must hit an existing index or `.length` (no gaps); the value of `pop()` on an empty
   array stops the script.
 - `a && b` / `a || b` with different types only work as conditions; for a value write a ternary.
-- Lengths count characters in the current locale.
-- `Number()`/`parseInt()` of a non-number stops the script (no `NaN`); numbers are 64-bit integers.
+- Lengths count characters in the current locale; non-ASCII text needs a UTF-8 locale.
+- `Number()`/`parseInt()` of a non-number or a fraction stops the script (no `NaN`); numbers are
+  64-bit integers.
 - `${value}` is one argument, but a value starting with `-` is still an option: write
   `` $`rm -- ${file}` ``.
 - In `$(( ))` and `[[ ]]` only numbers interpolate; test strings with `` ok`test -n ${s}` `` or
-  compare in TypeScript. Heredoc bodies take no interpolation; use `` $`cat <<< ${text}` ``.
+  compare in TypeScript. In a heredoc with a plain delimiter (`<<EOF`) values are inserted as text.

@@ -65,10 +65,19 @@ console.log(ok`false` ? "yes" : "no");
         for command, reason in [
             ("printf %s $(( ${value} + 2 ))", "only numbers can be interpolated"),
             ("[[ ${value} == seven ]]", "strings cannot be interpolated"),
-            ("cat <<TEXT\nnumber ${value}\nTEXT", "interpolation in a heredoc body"),
+            ("cat <<'TEXT'\nnumber ${value}\nTEXT", "a heredoc with a quoted delimiter"),
         ]:
             with self.subTest(command=command):
                 self.rejects(prefix + f"$`{command}`;", reason)
+
+    def test_heredoc_inserts_text(self):
+        self.output(r"""
+import { $ } from "typebash";
+const value = "$HOME `id` \\ $(x)";
+$`cat <<TEXT
+number ${value}
+TEXT`;
+""", "number $HOME `id` \\ $(x)\n")
 
     def test_outside_string_is_empty(self):
         self.output("""
@@ -168,10 +177,11 @@ console.log("aba".replaceAll("a", "[$$:$&:$`:$']"));
         self.output("""
 console.log(parseInt(" +0X2b"), parseInt("-0xC", 0), parseInt("0xF", 10));
 """, "43 -12 0\n")
-        for radix in ("1", "37", "r"):
+        for radix in ("1", "37"):
             with self.subTest(radix=radix):
-                self.rejects(f'const r = 8; console.log(parseInt("12", {radix}));',
-                             "radix must be a number literal")
+                self.rejects(f'console.log(parseInt("12", {radix}));',
+                             "radix must be 0 or from 2 to 36")
+        self.output('const r = 8; console.log(parseInt("12", r));', "10\n")
 
 
 if __name__ == "__main__":

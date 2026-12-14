@@ -1,4 +1,4 @@
-// Array parameters are copies, whatever names the caller uses.
+// Array parameters refer to the caller's arrays, whatever names the caller uses.
 function pair(a: string[], b: string[]): string {
     return `${a.join()} ${b.join()}`;
 }

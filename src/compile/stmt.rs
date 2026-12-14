@@ -68,22 +68,10 @@ impl Compiler {
                 scalars.push(format!("{bash}=\"{}\"", positional(i + 1)));
             }
         }
-        // Arrays are passed by name and copied, so the caller's array never
-        // changes. The copies are read before any parameter is declared, since
-        // a nameref resolves to the innermost variable of that name.
-        if let [(bash, pos)] = arrays.as_slice() {
-            self.line(format!("local -n __r_{bash}={pos}"));
-            self.line(format!("local -a {bash}=(\"${{__r_{bash}[@]}}\")"));
-            self.line(format!("unset -n __r_{bash}"));
-        } else {
-            for (k, (_, pos)) in arrays.iter().enumerate() {
-                self.line(format!("local -n __r={pos}"));
-                self.line(format!("local -a __a{k}=(\"${{__r[@]}}\")"));
-                self.line("unset -n __r");
-            }
-            for (k, (bash, _)) in arrays.iter().enumerate() {
-                self.line(format!("local -a {bash}=(\"${{__a{k}[@]}}\")"));
-            }
+        // An array parameter refers to the caller's array (see `arr_arg`).
+        for (bash, pos) in arrays {
+            self.passes_arrays = true;
+            self.line(format!("local -n {bash}=\"{pos}\""));
         }
         if !scalars.is_empty() {
             self.line(format!("local {}", scalars.join(" ")));
@@ -157,17 +145,13 @@ impl Compiler {
             }
             Statement::ImportDeclaration(i) => match i.source.value.as_str() {
                 Some("typebash") => Ok(()),
-                Some(p) if is_local(p) && self.files => Ok(()),
-                Some(p) if is_local(p) => err(
-                    i.span,
-                    "local imports are resolved from a file; compile the file, not stdin",
-                ),
+                // The loader has linked local imports.
+                Some(p) if is_local(p) => Ok(()),
                 _ => err(
                     i.span,
                     "only imports from \"typebash\" and from relative paths like \"./lib.ts\" are supported",
                 ),
             },
-            Statement::ExportNamedDeclaration(e) if e.specifiers.is_empty() => Ok(()),
             _ => err(s.span(), "unsupported statement"),
         }
     }
@@ -413,25 +397,47 @@ impl Compiler {
         };
         let writers = self.calls_in(&a.right);
         let changes = |name: &str| writers.iter().any(|(_, _, w)| w.contains(name));
-        let (target, mut cur, ty) = match &a.left {
+        let mut cur = String::new();
+        let mut late = None;
+        let (target, at, ty) = match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let var = self.assignable(id)?;
                 (var.bash.clone(), var.bash, var.ty)
             }
             AssignmentTarget::ComputedMemberExpression(m) => {
-                if let Expression::Identifier(id) = &m.object
-                    && changes(id.name.as_str())
-                {
+                let name = match &m.object {
+                    Expression::Identifier(id) => id.name.as_str(),
+                    _ => "",
+                };
+                // JavaScript writes to the array it read before the right
+                // side ran; whether that is still the variable's array is
+                // known only at run time.
+                if changes(&format!("{name}=")) {
                     return err(
                         a.span,
-                        "the right side changes this array; compute it in a separate statement first",
+                        "the right side may assign this array a new value; compute it in a separate statement first",
                     );
                 }
                 let (arr, i, elem) = self.element_target(m, op.is_none(), !writers.is_empty())?;
-                (format!("{arr}[{i}]"), format!("{arr}[{i}]"), elem)
+                let at = format!("{arr}[{i}]");
+                if changes(name) {
+                    if op.is_none() {
+                        // The right side may grow the array: check the index
+                        // against its length after it.
+                        late = self.pre.pop();
+                        debug_assert!(late.as_ref().is_some_and(|l| l.starts_with("__tb_slot")));
+                    } else {
+                        // JavaScript reads the element before the right side.
+                        cur = self.set_tmp(&format!("\"${{{at}}}\""), false);
+                    }
+                }
+                (at.clone(), at, elem)
             }
             _ => return err(a.left.span(), "unsupported assignment target"),
         };
+        if cur.is_empty() {
+            cur = at;
+        }
         if op.is_some()
             && let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left
             && changes(id.name.as_str())
@@ -442,7 +448,24 @@ impl Compiler {
         let subst = matches!(a.right, Expression::TaggedTemplateExpression(_));
         let v = self.lower_direct(&a.right)?;
         self.expect(&v, ty, a.right.span())?;
+        self.pre.extend(late);
         match (op, v) {
+            (None, v @ Val::Arr { .. })
+                if let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left
+                    && self
+                        .lookup(id.name.as_str())
+                        .is_some_and(|v| v.kind == Kind::Param) =>
+            {
+                // A new array for a parameter leaves the caller's array alone:
+                // the parameter is pointed at new storage, filled first since
+                // the value may read the parameter.
+                let slot = self.slot();
+                self.flush();
+                self.line(format!("local -n {slot}=\"{slot}_${{#FUNCNAME[@]}}\""));
+                self.store(&slot, v, false, subst, a.span)?;
+                self.line(format!("local -n {target}=\"${{!{slot}}}\""));
+                Ok(())
+            }
             (None, v) => self.store(&target, v, false, subst, a.span),
             (Some("+"), Val::Str(w)) if cur == target => {
                 self.flush();
@@ -652,13 +675,7 @@ impl Compiler {
         let mut live = false;
         let mut fx = Effects::default();
         fx.visit_statement(&f.body);
-        let does = |key: String| {
-            fx.writes.contains(&key)
-                || fx
-                    .calls
-                    .iter()
-                    .any(|c| self.writes.get(c).is_some_and(|w| w.contains(&key)))
-        };
+        let does = |key: String| fx.may_write(&self.writes, &key);
         for a in array_sources(&f.right) {
             if !does(format!("{a}[]")) {
                 continue;

@@ -26,25 +26,21 @@ impl Compiler {
                         self.arity(&args, n, c.span)?;
                         // 0 picks 16 for a `0x` prefix and 10 otherwise.
                         let radix = match args.get(1) {
-                            None => 0,
+                            None => "0".to_string(),
                             Some(Expression::NumericLiteral(r))
-                                if r.value == 0.0
+                                if !(r.value == 0.0
                                     || (2.0..=36.0).contains(&r.value)
-                                        && r.value.fract() == 0.0 =>
+                                        && r.value.fract() == 0.0) =>
                             {
-                                r.value as u32
+                                return err(r.span(), "the radix must be 0 or from 2 to 36");
                             }
-                            Some(r) => {
-                                return err(
-                                    r.span(),
-                                    "the radix must be a number literal from 2 to 36",
-                                );
-                            }
+                            Some(r) => num_word(&self.num(r)?).render(),
                         };
                         let w = self.str_word(args[0])?.render();
                         if name == "parseInt" {
-                            self.helper("__tb_parse_int", &[w, radix.to_string()]);
+                            self.helper("__tb_parse_int", &[w, radix]);
                         } else {
+                            self.helpers.insert("__tb_trim");
                             self.helper("__tb_number", &[w]);
                         }
                         Ok(self.ret_val(Ty::Num, direct))
@@ -92,35 +88,138 @@ impl Compiler {
     ) -> R<Val> {
         self.arity(args, sig.params.len()..=sig.params.len(), span)?;
         let mut cmd = sig.bash.clone();
-        for (arg, &ty) in args.iter().zip(&sig.params) {
+        // Arrays are passed by reference: the name of the variable that holds
+        // the array (see `arr_arg`).
+        let mut slots: Vec<(String, String, String)> = Vec::new();
+        for (i, (arg, &ty)) in args.iter().zip(&sig.params).enumerate() {
             let v = self.lower(arg)?;
             self.expect(&v, ty, arg.span())?;
             cmd.push(' ');
             match v {
                 Val::Arr { .. } => {
-                    if let Some(id) = array_ident(arg)
-                        && self
-                            .writes
-                            .get(name)
-                            .is_some_and(|w| w.contains(&format!("{}[]", id.name)))
-                    {
-                        return err(
-                            arg.span(),
-                            format!(
-                                "`{name}()` changes `{0}`, but bash passes arrays by value, so its parameter would not see that; use `{0}` inside `{name}` instead of passing it",
-                                id.name
-                            ),
-                        );
-                    }
                     let v = self.hold_arr(arg, v, span.end)?;
                     self.passes_arrays = true;
-                    cmd.push_str(&self.arr_var(&v));
+                    let word = self.arr_arg(name, i, arg, v, &mut slots)?;
+                    cmd.push_str(&word);
                 }
                 v => cmd.push_str(&self.scalar_word(v, arg.span())?.render()),
             }
         }
+        for (slot, local, _) in &slots {
+            let decl = self.slot_decl(slot);
+            self.pre.extend(decl);
+            self.pre.push(format!("{slot}=(\"${{{local}[@]}}\")"));
+        }
         self.pre.push(cmd);
+        for (slot, local, _) in slots {
+            self.pre.push(format!("{local}=(\"${{{slot}[@]}}\")"));
+        }
         Ok(self.ret_val(sig.ret, direct))
+    }
+
+    /// The word that passes array `v`, argument `i` of a call to `f`, by
+    /// reference. A nameref resolves to the innermost variable of its name,
+    /// so only names no function declares are passed: a global, the array a
+    /// parameter refers to, or storage keyed by the call depth. A local array
+    /// is copied into such storage just before the call and back after it, in
+    /// `slots`; nothing else can see a local while the call runs.
+    fn arr_arg(
+        &mut self,
+        f: &str,
+        i: usize,
+        arg: &Expression,
+        v: Val,
+        slots: &mut Vec<(String, String, String)>,
+    ) -> R<String> {
+        let Val::Arr {
+            items, var, fresh, ..
+        } = v
+        else {
+            unreachable!()
+        };
+        if !fresh {
+            if let Some(id) = array_ident(arg)
+                && let Some(var) = self.lookup(id.name.as_str()).cloned()
+            {
+                let name = id.name.as_str();
+                let writes = self.writes.get(f);
+                let does = |key: String| writes.is_some_and(|w| w.contains(&key));
+                let rebinds = var.kind == Kind::Global && does(format!("{name}="));
+                if rebinds && (does(format!("#{i}")) || does(format!("{name}[]"))) {
+                    return err(
+                        arg.span(),
+                        format!(
+                            "`{f}()` both changes `{name}` and assigns it a new array, so the array it was given cannot be followed; pass a copy: [...{name}]"
+                        ),
+                    );
+                }
+                return Ok(match var.kind {
+                    // A new array for the global leaves the one passed in
+                    // alone, and nothing changes that one: pass a copy.
+                    Kind::Global if rebinds => self.fill_slot(&items),
+                    Kind::Global if self.globals.contains(name) => var.bash,
+                    Kind::Param => format!("\"${{!{}}}\"", var.bash),
+                    _ => {
+                        if let Some((_, _, word)) = slots.iter().find(|(_, l, _)| *l == var.bash) {
+                            return Ok(word.clone());
+                        }
+                        let slot = self.slot();
+                        let word = self.slot_word(&slot);
+                        slots.push((slot, var.bash, word.clone()));
+                        word
+                    }
+                });
+            }
+            if var.as_deref() == Some("__argv") {
+                return Ok("__argv".into());
+            }
+            if self
+                .writes
+                .get(f)
+                .is_some_and(|w| w.contains(&format!("#{i}")))
+            {
+                return err(
+                    arg.span(),
+                    format!(
+                        "`{f}()` changes this array, so pass an array variable, not a choice between arrays"
+                    ),
+                );
+            }
+        }
+        Ok(self.fill_slot(&items))
+    }
+
+    /// New storage holding `items`, as the word that passes it.
+    fn fill_slot(&mut self, items: &str) -> String {
+        let slot = self.slot();
+        let decl = self.slot_decl(&slot);
+        self.pre.extend(decl);
+        self.pre.push(format!("{slot}=({items})"));
+        self.slot_word(&slot)
+    }
+
+    /// A new name for storage of an array passed by reference. Top-level
+    /// names get a suffix no function's temporary has.
+    pub(super) fn slot(&mut self) -> String {
+        self.tmp += 1;
+        let r = format!("__r{}", self.tmp);
+        if self.in_fn() { r } else { format!("{r}_0") }
+    }
+
+    /// Storage for an array passed by reference, unique to this call site and
+    /// call depth so a recursive call cannot shadow it. In a function it is
+    /// reached through a nameref named `slot`.
+    fn slot_decl(&self, slot: &str) -> Option<String> {
+        self.in_fn()
+            .then(|| format!("local -n {slot}=\"{slot}_${{#FUNCNAME[@]}}\""))
+    }
+
+    fn slot_word(&self, slot: &str) -> String {
+        if self.in_fn() {
+            format!("\"${{!{slot}}}\"")
+        } else {
+            slot.to_string()
+        }
     }
 
     pub(super) fn method(
@@ -321,10 +420,13 @@ impl Compiler {
         let word_of =
             |s: &mut Self, i: usize| -> R<Word> { s.scalar_word(words[i].clone(), args[i].span()) };
         Ok(match name {
-            "toUpperCase" => Val::Str(Word::exp(format!("${{{v}^^}}"))),
-            "toLowerCase" => Val::Str(Word::exp(format!("${{{v},,}}"))),
-            "trim" => {
-                self.helper("__tb_trim", &[format!("\"${v}\"")]);
+            "toUpperCase" | "toLowerCase" | "trim" => {
+                let f = match name {
+                    "toUpperCase" => "__tb_upper",
+                    "toLowerCase" => "__tb_lower",
+                    _ => "__tb_trim",
+                };
+                self.helper(f, &[format!("\"${v}\"")]);
                 self.ret_val(Ty::Str, direct)
             }
             "includes" => Val::Test(format!("[[ ${v} == *{}* ]]", word_of(self, 0)?.render())),
@@ -482,13 +584,6 @@ impl Compiler {
         let Expression::Identifier(id) = e else {
             return err(e.span(), "only array variables can be changed in place");
         };
-        let var = self.lookup(id.name.as_str()).unwrap();
-        if var.kind == Kind::Param {
-            return err(
-                e.span(),
-                "array parameters are copies in bash and cannot be changed; copy it with [...name] first",
-            );
-        }
-        Ok(var.bash.clone())
+        Ok(self.lookup(id.name.as_str()).unwrap().bash.clone())
     }
 }

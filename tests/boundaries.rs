@@ -28,7 +28,7 @@ fn unsupported_constructs_point_into_the_offending_line() {
         ("for (let i; false; i++) {}", "initial value"),
         ("for (let i = 1; false; i /= 2) {}", "integer division"),
         ("throw 'oops';", "throw new Error"),
-        ("parseInt('ff', 1);", "radix must be a number literal"),
+        ("parseInt('ff', 1);", "radix must be 0 or from 2 to 36"),
         ("Math.min();", "at least one"),
         ("Math.floor(1);", "unsupported Math"),
         ("Math.max(...[1]);", "spread arguments"),
@@ -66,7 +66,10 @@ fn cli(args: &[&str], input: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    // A command that fails before reading its input closes the pipe early.
+    if let Err(e) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().unwrap()
 }
 

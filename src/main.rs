@@ -87,7 +87,8 @@ fn build(path: &str) -> Result<String, String> {
     std::io::stdin()
         .read_to_string(&mut source)
         .map_err(|e| format!("typebash: stdin: {e}"))?;
-    typebash::compile(&source).map_err(|e| e.render(path, &source))
+    let dir = std::env::current_dir().map_err(|e| format!("typebash: {e}"))?;
+    typebash::compile_stdin(source, &dir).map_err(|e| e.to_string())
 }
 
 fn write_executable(path: &str, script: &str) -> Result<(), String> {

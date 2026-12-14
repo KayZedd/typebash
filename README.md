@@ -111,22 +111,31 @@ if (ok`command -v docker >/dev/null`) {          // true when the exit status is
 A failing command stops the script, as with `set -e`, including inside
 functions and conditions. Use `ok` to test a command instead.
 
+In a heredoc with a plain delimiter, each `${value}` is inserted as text and never run. Bash
+expands nothing under a quoted delimiter (`<<'EOF'`), so interpolating there is an error.
+
+```ts
+$`cat > app.conf <<EOF
+name = ${name}
+EOF`;
+```
+
 ## Supported TypeScript
 
 - Types: `number` (integers), `string`, `boolean`, `number[]`, `string[]`.
 - `let`, `const`, `if`/`else`, `while`, `for (;;)`, `for...of`, `break`,
   `continue`, ternaries, template literals.
 - Top-level `function` declarations with typed parameters and return types,
-  recursion included.
-- Local imports, `import { name } from "./lib.ts"` (or `"./lib.js"`), of functions and variables
-  declared with `export`. The output is still one script: imported files run first, each
-  once, as in Node.
+  recursion included. Arrays are passed by reference, as in JavaScript: a function that
+  pushes to its parameter changes the caller's array.
+- ES modules between local files (see [Modules](#modules)).
 - `throw new Error(message)` prints `Error: message` and exits with status 1.
 - `console.log`/`info` (stdout), `console.error`/`warn` (stderr),
   `process.exit`, `process.argv`, `process.env.NAME`, `process.env.NAME ?? fallback`.
 - `env.require("NAME")` stops with an error when the variable is unset or
   empty; `env.get("NAME", fallback)`.
-- `parseInt`, `Number`, `String`, `Math.trunc`, `Math.abs`, `Math.min`, `Math.max`.
+- `parseInt` (any radix from 2 to 36), `Number` (also `0x`/`0o`/`0b`, exponents and
+  surrounding whitespace), `String`, `Math.trunc`, `Math.abs`, `Math.min`, `Math.max`.
 - Strings: `length`, `[i]`, `charAt`, `slice`, `indexOf`, `includes`,
   `startsWith`, `endsWith`, `split`, `replace`, `replaceAll`, `repeat`, `trim`,
   `toUpperCase`, `toLowerCase`.
@@ -137,9 +146,27 @@ Anything else is a compile error, not a silent mistranslation. Where bash
 cannot match JavaScript, typebash refuses the code:
 
 - Numbers are 64-bit integers. `/` must be written `Math.trunc(a / b)`.
-- Arrays are values: `const b = a` on an array is rejected (write `[...a]`),
-  and a function cannot change an array it receives.
+- A variable holds its own array: `const b = a` and `return a` are rejected (write `[...a]`).
 - Every variable needs an initial value; strings compare with `===`, not `<`.
+
+## Modules
+
+```ts
+import { deploy, retries as maxRetries } from "./lib.ts";
+import * as log from "./log.ts";
+import config from "./config.ts";
+
+export { deploy as run };
+export * from "./util.ts";
+```
+
+Named, renamed, default and namespace imports work, and so do export lists, re-exports,
+`export *` and `export * as ns`. Each file keeps its own top-level names; the output is
+still one script, where imported files run first, each once, as in Node. A namespace is used
+through its members (`log.info(...)`), not as a value. Code read from stdin (`typebash run -`)
+imports relative to the current folder.
+
+For tsc, import `"./lib.js"`, or enable `allowImportingTsExtensions` to write `"./lib.ts"`.
 
 ## For AI agents
 
@@ -155,30 +182,20 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
 
 ## Limitations
 
-- Requires bash 4.4 or newer. macOS ships bash 3.2; install a newer one with
-  Homebrew.
-- String lengths and offsets count characters in the current locale, not
-  UTF-16 code units. `toUpperCase` and `toLowerCase` map one character at a time with the
-  locale (`"straße"` stays `STRAßE`), and `trim` leaves the no-break space U+00A0.
-- Arrays are passed by value, so passing a global array to a function that changes it is a
-  compile error. So are calls that assign an array a new value while it is in use
-  (`xs.push(reset())`), and an element assignment whose right side changes the same array
-  (`xs[0] = grow()`). Split these into separate statements.
-- Reading outside an array, including a negative index, stops the script, where
-  JavaScript gives `undefined`. So does writing past its end or at a negative index,
-  where JavaScript leaves a gap, and using the value of `pop()` on an empty array.
-  `charAt` and `s[i]` outside a string give `""`.
-- `a && b` and `a || b` with operands of different types work as conditions; as a value,
-  write a ternary.
-- Numbers are 64-bit integers. `Number()` takes decimal integers only; it and `parseInt`
-  stop the script on a non-number instead of giving `NaN`. `"x".repeat(-1)` stops it with a
-  `RangeError`. A `parseInt` radix must be a number literal.
-- Interpolation inside a heredoc body is an error; use a here-string, `cat <<< ${text}`.
-- Imports are named (`import { a, b }`), without `as`, `default` or `* as`, and
-  `export` goes on the declaration. All files share one bash namespace, so a top-level name may
-  be declared in one file only. Code read from stdin cannot import local files.
+What bash itself cannot express:
+
+- Bash 4.4 or newer. macOS ships bash 3.2; install a newer one with Homebrew.
+- Strings are text in the current locale. Lengths and offsets count characters, not UTF-16
+  code units, and non-ASCII text needs a UTF-8 locale.
+- There is no `undefined`: reading outside an array, writing past its end, and the value of
+  `pop()` on an empty array stop the script. `charAt` and `s[i]` outside a string give `""`.
+- There are no union types: `a && b` and `a || b` with operands of different types work as
+  conditions; as a value, write a ternary.
+- Numbers are 64-bit integers: no fractions, `NaN` or `-0`. `Number()` and `parseInt` stop
+  the script where JavaScript would give `NaN` or a fraction.
+- A call that both changes an array and assigns it a new one while the array is in use is a
+  compile error; split it into separate statements.
 - Packages from npm cannot be imported.
-- With `"./lib.ts"` imports, run tsc with `--allowImportingTsExtensions`.
 
 ## Testing
 

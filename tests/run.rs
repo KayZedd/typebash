@@ -54,6 +54,7 @@ fn cases() {
             .arg(&script_path)
             .args(["one", "two words"])
             .env("TB_TEST", "hi")
+            .env("LC_ALL", "C.UTF-8")
             .env("REGISTRY", "ghcr.io/acme")
             .env_remove("TB_MISSING")
             .env_remove("TAG")
@@ -239,11 +240,12 @@ fn errors_in_imported_files_name_that_file() {
 }
 
 #[test]
-fn stdin_refuses_local_imports() {
+fn stdin_imports_resolve_from_the_current_folder() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_typebash"))
-        .args(["build", "-"])
+        .args(["run", "-"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -252,9 +254,15 @@ fn stdin_refuses_local_imports() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"import { twice } from \"./tests/cases/lib/math.ts\";\n")
+        .write_all(
+            b"import { twice } from \"./tests/cases/lib/math.ts\";\nconsole.log(twice(2));\n",
+        )
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("compile the file, not stdin"));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "math loads\n4\n");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

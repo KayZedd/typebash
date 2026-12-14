@@ -132,9 +132,14 @@ impl Compiler {
                 span,
                 "strings cannot be interpolated into [[ ]], where they can run as code; use ok`test ...` or compare in TypeScript",
             ),
-            Ctx::Heredoc => err(
+            // Bash expands `${t}` in the body once; the value is not parsed again.
+            Ctx::Heredoc => {
+                let w = self.word(v, span)?;
+                Ok(format!("${{{}}}", self.str_var(w)))
+            }
+            Ctx::QuotedHeredoc => err(
                 span,
-                "interpolation in a heredoc body is not supported; pass the text as a here-string: cat <<< ${text}",
+                "a heredoc with a quoted delimiter does not expand values; leave the delimiter unquoted: <<EOF",
             ),
             Ctx::Command | Ctx::Subst => unreachable!(),
         }
