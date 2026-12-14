@@ -155,13 +155,18 @@ impl Compiler {
             Statement::FunctionDeclaration(f) => {
                 err(f.span, "functions must be declared at the top level")
             }
-            Statement::ImportDeclaration(i) => {
-                if i.source.value.as_str() == Some("typebash") {
-                    Ok(())
-                } else {
-                    err(i.span, "only imports from \"typebash\" are supported")
-                }
-            }
+            Statement::ImportDeclaration(i) => match i.source.value.as_str() {
+                Some("typebash") => Ok(()),
+                Some(p) if is_local(p) && self.files => Ok(()),
+                Some(p) if is_local(p) => err(
+                    i.span,
+                    "local imports are resolved from a file; compile the file, not stdin",
+                ),
+                _ => err(
+                    i.span,
+                    "only imports from \"typebash\" and from relative paths like \"./lib.ts\" are supported",
+                ),
+            },
             Statement::ExportNamedDeclaration(e) if e.specifiers.is_empty() => Ok(()),
             _ => err(s.span(), "unsupported statement"),
         }

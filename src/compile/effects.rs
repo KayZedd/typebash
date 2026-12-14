@@ -64,12 +64,10 @@ impl<'a> Visit<'a> for Effects {
 }
 
 /// Every name each function may change, through the functions it calls too.
-pub(super) fn function_writes(program: &Program) -> HashMap<String, HashSet<String>> {
+pub(super) fn function_writes(funcs: &[&Function]) -> HashMap<String, HashSet<String>> {
     let mut direct: HashMap<String, Effects> = HashMap::new();
-    for stmt in &program.body {
-        if let Statement::FunctionDeclaration(f) = stmt
-            && let (Some(id), Some(body)) = (&f.id, &f.body)
-        {
+    for f in funcs {
+        if let (Some(id), Some(body)) = (&f.id, &f.body) {
             let mut e = Effects::default();
             e.visit_function_body(body);
             direct.insert(id.name.to_string(), e);

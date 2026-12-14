@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// A relative import path such as `./lib.ts` or `../util.ts`.
+pub(crate) fn is_local(path: &str) -> bool {
+    path.starts_with("./") || path.starts_with("../")
+}
+
 pub(super) fn is_ident(e: &Expression, name: &str) -> bool {
     matches!(e, Expression::Identifier(id) if id.name.as_str() == name)
 }

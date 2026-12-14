@@ -134,9 +134,41 @@ struct FnSig {
 
 use effects::*;
 use names::*;
+pub(crate) use util::is_local;
 use util::*;
 
+/// A top-level statement, with `export` taken off.
+enum Top<'p, 'a> {
+    Func(&'p Function<'a>),
+    Var(&'p VariableDeclaration<'a>),
+    Stmt(&'p Statement<'a>),
+}
+
+fn top<'p, 'a>(s: &'p Statement<'a>) -> R<Top<'p, 'a>> {
+    const EXPORT: &str = "export a function or variable where it is declared: `export function f()` or `export const x`";
+    match s {
+        Statement::FunctionDeclaration(f) => Ok(Top::Func(f)),
+        Statement::VariableDeclaration(d) => Ok(Top::Var(d)),
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::FunctionDeclaration(f) => Ok(Top::Func(f)),
+            Declaration::VariableDeclaration(d) => Ok(Top::Var(d)),
+            _ => err(e.span, EXPORT),
+        },
+        // `export {}` only marks the file as a module.
+        Statement::ExportNamedDeclaration(e) if e.specifiers.is_empty() => Ok(Top::Stmt(s)),
+        Statement::ExportNamedDeclaration(_)
+        | Statement::ExportFromDeclaration(_)
+        | Statement::ExportDefaultDeclaration(_)
+        | Statement::ExportAllDeclaration(_)
+        | Statement::TSExportAssignment(_)
+        | Statement::TSNamespaceExportDeclaration(_) => err(s.span(), EXPORT),
+        _ => Ok(Top::Stmt(s)),
+    }
+}
+
 pub struct Compiler {
+    /// Local imports are allowed: the program came from files on disk.
+    files: bool,
     funcs: HashMap<String, FnSig>,
     /// TypeScript names of top-level variables, visible inside functions.
     globals: HashSet<String>,
@@ -172,9 +204,24 @@ pub struct Compiler {
 }
 
 impl Compiler {
-    pub fn compile(program: &Program) -> R<String> {
+    /// Compiles the programs in the order their top-level code runs. An
+    /// error comes with the index of the program it is in.
+    pub fn compile(programs: &[&Program], files: bool) -> Result<String, (usize, Error)> {
         let mut names = Names::default();
-        names.visit_program(program);
+        let mut tops = Vec::new();
+        for (i, program) in programs.iter().enumerate() {
+            names.visit_program(program);
+            for s in &program.body {
+                tops.push((i, top(s).map_err(|e| (i, e))?));
+            }
+        }
+        let funcs: Vec<&Function> = tops
+            .iter()
+            .filter_map(|(_, t)| match t {
+                Top::Func(f) => Some(*f),
+                _ => None,
+            })
+            .collect();
         let mut reserved: HashSet<String> = BASH_VARS.iter().map(|s| s.to_string()).collect();
         reserved.extend(names.env.iter().cloned());
         let mut taken = names.declared.clone();
@@ -182,6 +229,7 @@ impl Compiler {
         taken.extend(BASH_COMMANDS.iter().map(|s| s.to_string()));
 
         let mut c = Compiler {
+            files,
             funcs: HashMap::new(),
             globals: HashSet::new(),
             reserved,
@@ -198,38 +246,41 @@ impl Compiler {
             uses_argv: false,
             uses_bool: false,
             passes_arrays: false,
-            writes: function_writes(program),
+            writes: function_writes(&funcs),
             hazards: Vec::new(),
             cond: false,
             depth: 0,
         };
 
-        for stmt in &program.body {
-            match stmt {
-                Statement::FunctionDeclaration(f) => c.signature(f)?,
-                Statement::VariableDeclaration(d) => {
+        for (i, t) in &tops {
+            match t {
+                Top::Func(f) => c.signature(f).map_err(|e| (*i, e))?,
+                Top::Var(d) => {
                     for decl in &d.declarations {
                         if let BindingPattern::BindingIdentifier(id) = &decl.id {
                             c.globals.insert(id.name.as_str().to_string());
                         }
                     }
                 }
-                _ => {}
+                Top::Stmt(_) => {}
             }
         }
 
         // Top level first, so function bodies can see every global.
-        for stmt in &program.body {
-            if !matches!(stmt, Statement::FunctionDeclaration(_)) {
-                c.stmt(stmt)?;
+        for (i, t) in &tops {
+            match t {
+                Top::Func(_) => Ok(()),
+                Top::Var(d) => c.var_decl(d),
+                Top::Stmt(s) => c.stmt(s),
             }
+            .map_err(|e| (*i, e))?;
         }
         let main = std::mem::take(&mut c.lines);
 
         let mut functions = Vec::new();
-        for stmt in &program.body {
-            if let Statement::FunctionDeclaration(f) = stmt {
-                c.function(f)?;
+        for (i, t) in &tops {
+            if let Top::Func(f) = t {
+                c.function(f).map_err(|e| (*i, e))?;
                 functions.push(std::mem::take(&mut c.lines).join("\n"));
             }
         }

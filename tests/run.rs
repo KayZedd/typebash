@@ -4,6 +4,8 @@
 //! `NAME.out`. A first line `// exit: N` sets the expected exit status.
 //! Set `TYPEBASH_BLESS=1` to rewrite the `.out` files from the current output.
 //!
+//! Files in subfolders are only imported by the cases.
+//!
 //! `tests/errors/NAME.ts` must fail to compile with a message containing the
 //! text of its first line, `// error: TEXT`.
 
@@ -39,10 +41,10 @@ fn cases() {
     for path in sources("tests/cases") {
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();
         let source = fs::read_to_string(&path).unwrap();
-        let script = match typebash::compile(&source) {
+        let script = match typebash::compile_file(&path) {
             Ok(s) => s,
             Err(e) => {
-                failures.push(e.render(&path.display().to_string(), &source));
+                failures.push(e.to_string());
                 continue;
             }
         };
@@ -82,17 +84,25 @@ fn errors() {
     for path in sources("tests/errors") {
         let source = fs::read_to_string(&path).unwrap();
         let want = header(&source, "error").expect("first line must be `// error: ...`");
-        match typebash::compile(&source) {
+        match typebash::compile_file(&path) {
             Ok(_) => failures.push(format!("{}: compiled, want error `{want}`", path.display())),
-            Err(e) if !e.message.contains(want) => failures
-                .push(e.render(&path.display().to_string(), &source) + &format!("\nwant `{want}`")),
-            Err(e) => {
-                // Errors point into the code, never at the header comment.
-                let (line, _) = e.line_col(&source);
-                if line < 2 {
+            Err(typebash::FileError::Compile {
+                path: at,
+                source: text,
+                error,
+            }) => {
+                let (line, _) = error.line_col(&text);
+                if !error.message.contains(want) {
+                    failures.push(format!(
+                        "{}\nwant `{want}`",
+                        error.render(&at.display().to_string(), &text)
+                    ));
+                } else if at == path && line < 2 {
+                    // Errors point into the code, never at the header comment.
                     failures.push(format!("{}: error reported on line {line}", path.display()));
                 }
             }
+            Err(e) => failures.push(e.to_string()),
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
@@ -215,4 +225,36 @@ console.log(`bad ${{bad}}`);
         String::from_utf8_lossy(&out.stderr),
         path.display()
     );
+}
+
+#[test]
+fn errors_in_imported_files_name_that_file() {
+    let out = cli(&["build", "tests/errors/import_cycle.ts"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.starts_with("tests/errors/lib/cycle_b.ts:1:19: error: circular import: tests/errors/lib/cycle_a.ts imports this file back"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn stdin_refuses_local_imports() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typebash"))
+        .args(["build", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"import { twice } from \"./tests/cases/lib/math.ts\";\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("compile the file, not stdin"));
 }

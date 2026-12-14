@@ -115,6 +115,9 @@ functions and conditions. Use `ok` to test a command instead.
   `continue`, ternaries, template literals.
 - Top-level `function` declarations with typed parameters and return types,
   recursion included.
+- Local imports, `import { name } from "./lib.ts"` (or `"./lib.js"`), of functions and variables
+  declared with `export`. The output is still one script: imported files run first, each
+  once, as in Node.
 - `throw new Error(message)` prints `Error: message` and exits with status 1.
 - `console.log`/`info` (stdout), `console.error`/`warn` (stderr),
   `process.exit`, `process.argv`, `process.env.NAME`, `process.env.NAME ?? fallback`.
@@ -163,7 +166,11 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
   stop the script on a non-number instead of giving `NaN`. `"x".repeat(-1)` stops it with a
   `RangeError`. A `parseInt` radix must be a number literal.
 - Interpolation inside a heredoc body is an error; use a here-string, `cat <<< ${text}`.
-- One file per script; imports other than `typebash` are not supported yet.
+- Imports are named (`import { a, b }`), without `as`, `default` or `* as`, and
+  `export` goes on the declaration. All files share one bash namespace, so a top-level name may
+  be declared in one file only. Code read from stdin cannot import local files.
+- Packages from npm cannot be imported.
+- With `"./lib.ts"` imports, run tsc with `--allowImportingTsExtensions`.
 
 ## Testing
 

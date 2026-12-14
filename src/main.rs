@@ -80,15 +80,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn build(path: &str) -> Result<String, String> {
-    let source = if path == "-" {
-        let mut s = String::new();
-        std::io::stdin()
-            .read_to_string(&mut s)
-            .map_err(|e| format!("typebash: stdin: {e}"))?;
-        s
-    } else {
-        std::fs::read_to_string(path).map_err(|e| format!("typebash: {path}: {e}"))?
-    };
+    if path != "-" {
+        return typebash::compile_file(path.as_ref()).map_err(|e| e.to_string());
+    }
+    let mut source = String::new();
+    std::io::stdin()
+        .read_to_string(&mut source)
+        .map_err(|e| format!("typebash: stdin: {e}"))?;
     typebash::compile(&source).map_err(|e| e.render(path, &source))
 }
 

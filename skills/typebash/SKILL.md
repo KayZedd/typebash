@@ -73,8 +73,9 @@ console.log(`built ${services.length} images at ${sha}`);
 - Array methods: `length`, `[i]`, `push`, `pop`, `join`, `slice`, `includes`, `indexOf`,
   `[...a, ...b]`.
 
-Not available: objects, classes, closures, `map`/`filter`/callbacks, async, floats, boolean arrays,
-imports other than `"typebash"`. Use a `for...of` loop where you would reach for `map` or `filter`.
+Local imports work: `import { name } from "./lib.ts"` of `export function` / `export const`;
+the output is still one script. Not available: objects, classes, closures, `map`/`filter`/callbacks,
+async, floats, boolean arrays, npm packages, `import ... as`, default exports. Use a `for...of` loop where you would reach for `map` or `filter`.
 
 ## Fixing compile errors
 
@@ -88,7 +89,8 @@ imports other than `"typebash"`. Use a `for...of` loop where you would reach for
 | `shadowing is not supported` | a different name for the inner variable |
 | `` `<` needs numbers `` | compare strings with `===` / `!==` only |
 | `an array must be a separate argument` | `${xs.join(" ")}` or a space around `${xs}` |
-| `only imports from "typebash"` | inline the helper into this file |
+| `only imports from "typebash" and from relative paths` | copy what you need from the package into a local file |
+| `is also declared at the top of` | rename one of the two top-level names |
 
 ## Behaviour to keep in mind
 
