@@ -8,6 +8,7 @@
 <p align="center">
   <a href="https://github.com/KayZedd/typebash/actions/workflows/ci.yml"><img src="https://github.com/KayZedd/typebash/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://crates.io/crates/typebash"><img src="https://img.shields.io/crates/v/typebash.svg" alt="crates.io"></a>
+  <a href="https://www.npmjs.com/package/typebash"><img src="https://img.shields.io/npm/v/typebash.svg" alt="npm"></a>
   <img src="https://img.shields.io/badge/bash-4.4%2B-4EAA25?logo=gnubash&logoColor=white" alt="bash 4.4+">
   <img src="https://img.shields.io/badge/written%20in-Rust-B7410E?logo=rust&logoColor=white" alt="Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
