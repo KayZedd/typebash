@@ -54,3 +54,48 @@ target/debug/typebash build target/witness.ts
 The suite intentionally preserves failing probes. Do not regenerate expected
 outputs from the compiler under test. Where the language subset excludes
 a construct, track a clear compile error separately from silent wrong output.
+
+## Deep campaigns
+
+The normal CI gate includes test_campaign.py and fix_checks.py. They check
+generator structure and 18 independent contracts for the changes through
+ba81244. The larger campaigns below are opt-in. Run the commands separately
+from the repository root with the prerequisites above. A completed campaign
+with any divergence returns 1, including a deliberate refusal. Investigate
+exceptions, compiler failures and incomplete logs separately.
+
+```sh
+cargo build --locked
+python3 tests/differential/fix_checks.py
+python3 tests/differential/campaign.py --modules deep_math collections_deep effects equivalences --count 4096
+python3 tests/differential/campaign.py --modules text_matrix --count 2048
+python3 tests/differential/witnesses.py
+```
+
+By default each generator runs with seeds 314159, 271828 and 161803.
+Use --seeds 314159 for a single seed. Each generator/seed gets its own
+target/audit/GENERATOR-SEED.jsonl. Count is per generator per seed, including
+both members of equivalent pairs. Choose even batch sizes for pairs. The
+runner checks expected output in batches of 1024 and preserves the random
+stream across batch boundaries. Logs contain sources and zero-based indices.
+Re-running a generator replaces its selected logs. Use --out with a
+different directory to retain earlier campaign results.
+
+- deep_math builds nested numeric and boolean expressions, depth parameter
+  6 through 14. Inputs keep intermediate results inside exact JS integers.
+- collections_deep varies live iteration, reference identity, reassignments,
+  slice, spread, pop, split, nested functions and argument order.
+- effects traces calls and scalar state across loops, recursion, branches
+  and assignments. Fixed probes precede generated cases.
+- text_matrix processes 32 rows per program. It serializes every output as
+  its length, a colon and the value. The comparison covers the entire line.
+- equivalences runs adjacent pairs. A mismatch within a Node pair invalidates
+  the generator and stops the run. Bash is checked against Node for both sides.
+- witnesses.py repeats small reproductions three times each. It writes
+  target/audit/witnesses.jsonl. Unicode examples need C.UTF-8. The astral
+  character case exercises the documented UTF-16 difference.
+
+These are deliberately uneven samples. Several families focus on a single
+suspected failure mechanism. Counts describe the corpus, not deployed scripts.
+The same small probes may occur across seeds. An accepted TypeScript program
+can still exceed the documented TypeBash subset, particularly array aliasing.

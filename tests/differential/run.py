@@ -54,7 +54,7 @@ def classify(result, expected):
     return "match" if result.stdout == expected else "wrong"
 
 
-def execute(item):
+def execute(item, *, locale="C"):
     (family, source), expected = item
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -70,7 +70,7 @@ def execute(item):
             if result.returncode:
                 kind = "rejected" if result.returncode == 2 and b"error:" in result.stderr else "compiler_failure"
             else:
-                result = subprocess.run(sandbox.command(script, work, {}),
+                result = subprocess.run(sandbox.command(script, work, {"env": {"LC_ALL": locale}}),
                                         input=b"", capture_output=True, timeout=3)
                 if result.stderr.startswith((b"bwrap:", b"prlimit:")):
                     raise RuntimeError(result.stderr)
