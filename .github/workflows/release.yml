@@ -57,3 +57,36 @@ jobs:
           dry-run: ${{ github.event_name == 'workflow_dispatch' }}
           dry-run-intended: ${{ github.event_name == 'workflow_dispatch' }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Publishes the binaries just attached to the release to npm (see npm/build.py).
+  # Needs the NPM_TOKEN secret. A rerun skips packages already published.
+  npm:
+    needs: upload-binaries
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Download the release archives
+        run: gh release download "$GITHUB_REF_NAME" --pattern '*.tar.gz' --dir archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 npm/build.py --version "$version" --archives archives --out npm-out > order
+          while read -r name; do
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+              continue
+            fi
+            (cd "npm-out/$name" && npm publish --access public --provenance)
+          done < order
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

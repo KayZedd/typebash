@@ -21,6 +21,7 @@ jobs:
           python3 tests/differential/test_runner.py
           python3 tests/differential/test_campaign.py
           python3 tests/differential/fix_checks.py
+          python3 npm/test_build.py
       - name: ShellCheck the generated scripts
         run: |
           mkdir -p out

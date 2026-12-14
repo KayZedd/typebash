@@ -16,4 +16,5 @@ First release.
 - JavaScript's Unicode case mapping and whitespace for `toUpperCase`, `toLowerCase` and `trim`.
 - Code bash cannot run the way JavaScript would is a compile error at the line.
 - `typebash build`, `run`, `check` and `types`; an agent skill in `skills/typebash`.
-- Prebuilt binaries for Linux and macOS, x86-64 and ARM64.
+- Prebuilt binaries for Linux and macOS, x86-64 and ARM64, also on npm (`npm install typebash`)
+  with the module types.

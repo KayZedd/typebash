@@ -52,8 +52,8 @@ done
 ## Why typebash
 
 - **Real TypeScript.** Sources are plain `.ts` files that pass `tsc --strict`, with full editor
-  support. Run `typebash types > typebash.d.ts` next to your scripts (`process` and `console`
-  come from `@types/node`).
+  support. The npm package carries the types; with Cargo, run `typebash types > typebash.d.ts`
+  next to your scripts (`process` and `console` come from `@types/node`).
 - **Bash you would write yourself.** Readable output, 4-space indents, every expansion quoted,
   clean under ShellCheck.
 - **Safe arguments.** Each `${value}` in a command is exactly one argument, whatever it contains:
@@ -68,12 +68,20 @@ done
 ## Install
 
 ```sh
+npm install --save-dev typebash   # the binary, and types for tsc and your editor
+npx typebash run deploy.ts
+```
+
+Or install with Cargo and write the declarations next to your scripts:
+
+```sh
 cargo install typebash
 typebash types > typebash.d.ts   # declarations for tsc and your editor
 ```
 
 Or download a binary for Linux or macOS (x86-64, ARM64) from
-[releases](https://github.com/KayZedd/typebash/releases).
+[releases](https://github.com/KayZedd/typebash/releases). The npm package has the same
+binaries.
 
 ## Usage
 

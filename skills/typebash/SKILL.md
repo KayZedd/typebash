@@ -11,8 +11,8 @@ typebash compiles a typed subset of TypeScript into readable bash with `set -euo
 ## Setup
 
 ```sh
-command -v typebash || cargo install typebash
-typebash types > typebash.d.ts   # once per folder, so tsc and editors know the module
+command -v typebash || cargo install typebash   # or: npm install --save-dev typebash
+typebash types > typebash.d.ts   # once per folder, so tsc and editors know the module (not needed with npm)
 ```
 
 ## Loop
