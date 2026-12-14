@@ -1,0 +1,98 @@
+---
+name: typebash
+description: Write shell scripts as typed TypeScript and compile them to standalone bash with the typebash CLI. Use when asked to write, fix or port a bash/sh script, deploy script, CI step, Dockerfile entrypoint, Makefile helper or install script, or when a script must run where only bash exists (no Node). Also use when a repo has *.ts files importing from "typebash".
+---
+
+# typebash
+
+typebash compiles a typed subset of TypeScript into readable bash with `set -euo pipefail`. Write the
+`.ts`, compile it, ship the `.sh`. The output needs only bash 4.4+.
+
+## Setup
+
+```sh
+command -v typebash || cargo install typebash
+typebash types > typebash.d.ts   # once per folder, so tsc and editors know the module
+```
+
+## Loop
+
+1. Write `script.ts`.
+2. `typebash check script.ts` compiles without running. Errors print as
+   `file:line:col: error: message` with a caret; each message says what to write instead.
+3. `typebash run script.ts arg1 arg2` runs it now.
+4. `typebash build script.ts -o script.sh` writes the executable script to commit or ship.
+
+Commit the `.ts`; commit the `.sh` too when the target has no typebash.
+
+## Shape of a script
+
+```ts
+import { $, ok, env } from "typebash";
+
+const registry = env.require("REGISTRY");        // stops if unset or empty
+const tag = env.get("TAG", "latest");
+const args = process.argv.slice(2);              // script arguments
+const services = args.length > 0 ? [...args] : ["api", "worker"];
+
+function exists(path: string): boolean {
+    return ok`test -e ${path}`;                  // exit status 0 -> true
+}
+
+for (const service of services) {
+    if (!exists(`./${service}`)) {
+        throw new Error(`missing ./${service}`); // prints Error: ..., exit 1
+    }
+    $`docker build -t ${registry}/${service}:${tag} ./${service}`;
+}
+const sha = $`git rev-parse --short HEAD`;       // stdout as a string
+console.log(`built ${services.length} images at ${sha}`);
+```
+
+## Commands
+
+- `` $`...` `` as a statement runs a command; a non-zero exit stops the script.
+- `` $`...` `` as a value returns stdout without trailing newlines.
+- `` ok`...` `` returns whether the command exited 0. Use it for anything allowed to fail.
+- Literal text is shell syntax: pipes, `&&`, redirects and `2>/dev/null` work.
+- Each `${value}` becomes exactly one argument, even with spaces or `$(...)` inside. Never add
+  quotes around it for safety; it is already quoted.
+- An array `${xs}` becomes one argument per element and must stand alone: `` $`rm ${files}` ``.
+  To glue it into one word, use `${xs.join(",")}`.
+
+## The subset
+
+- Types: `number` (integers only), `string`, `boolean`, `string[]`, `number[]`.
+- `let`/`const` with an initial value, `if`, `while`, `for (;;)`, `for...of`, `break`, `continue`,
+  ternary, template literals, `&&`, `||`, `??`.
+- Top-level `function`s with typed parameters and return types.
+- `console.log`/`error`, `process.exit`, `process.argv`, `process.env.NAME`.
+- `parseInt`, `Number`, `String`, `Math.trunc`/`abs`/`min`/`max`.
+- String methods: `length`, `[i]`, `slice`, `indexOf`, `includes`, `startsWith`, `endsWith`,
+  `split`, `replace`, `replaceAll`, `repeat`, `trim`, `toUpperCase`, `toLowerCase`.
+- Array methods: `length`, `[i]`, `push`, `pop`, `join`, `slice`, `includes`, `indexOf`,
+  `[...a, ...b]`.
+
+Not available: objects, classes, closures, `map`/`filter`/callbacks, async, floats, boolean arrays,
+imports other than `"typebash"`. Use a `for...of` loop where you would reach for `map` or `filter`.
+
+## Fixing compile errors
+
+| Error mentions | Write instead |
+| --- | --- |
+| `Math.trunc(a / b)` | integer division as `Math.trunc(a / b)` |
+| `only integers` | scale to integers (cents, milliseconds) |
+| `write [...name] to copy` | `const b = [...a]` |
+| `array parameters are copies` | return a new array from the function |
+| `give x an initial value` | `let x = ""` or `let n = 0` |
+| `shadowing is not supported` | a different name for the inner variable |
+| `` `<` needs numbers `` | compare strings with `===` / `!==` only |
+| `an array must be a separate argument` | `${xs.join(" ")}` or a space around `${xs}` |
+| `only imports from "typebash"` | inline the helper into this file |
+
+## Behaviour to keep in mind
+
+- Reading past the end of an array stops the script (`set -u`); check `.length` first.
+- Lengths count characters in the current locale.
+- Calls inside one expression run before the rest of it is read; split into separate statements
+  when a call changes a variable the same expression reads.

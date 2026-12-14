@@ -7,6 +7,8 @@ typebash: compile TypeScript to bash
 Usage:
   typebash build <file.ts> [-o <out.sh>]   write bash to <out.sh> or stdout
   typebash run <file.ts> [args...]         compile and run with bash
+  typebash check <file.ts>...              compile only, report every error
+  typebash types                           print typebash.d.ts for editors and tsc
 
 Use - as <file.ts> to read from stdin.";
 
@@ -46,6 +48,24 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .status()
                 .map_err(|e| format!("typebash: cannot run bash: {e}"))?;
             Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+        }
+        Some("check") if args.len() >= 2 => {
+            let mut failed = false;
+            for path in &args[1..] {
+                if let Err(msg) = build(path) {
+                    eprintln!("{msg}");
+                    failed = true;
+                }
+            }
+            Ok(if failed {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            })
+        }
+        Some("types") if args.len() == 1 => {
+            print!("{}", include_str!("../typebash.d.ts"));
+            Ok(ExitCode::SUCCESS)
         }
         Some("-h" | "--help") => {
             println!("{USAGE}");

@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/KayZedd/typebash/actions/workflows/ci.yml"><img src="https://github.com/KayZedd/typebash/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/typebash"><img src="https://img.shields.io/crates/v/typebash.svg" alt="crates.io"></a>
   <img src="https://img.shields.io/badge/bash-4.4%2B-4EAA25?logo=gnubash&logoColor=white" alt="bash 4.4+">
   <img src="https://img.shields.io/badge/written%20in-Rust-B7410E?logo=rust&logoColor=white" alt="Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
@@ -16,6 +17,7 @@
   <a href="#install">Install</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#supported-typescript">Supported TypeScript</a> ·
+  <a href="#for-ai-agents">For AI agents</a> ·
   <a href="#limitations">Limitations</a>
 </p>
 
@@ -49,7 +51,7 @@ done
 ## Why typebash
 
 - **Real TypeScript.** Sources are plain `.ts` files that pass `tsc --strict`, with full editor
-  support. Copy [`typebash.d.ts`](typebash.d.ts) next to your scripts (`process` and `console`
+  support. Run `typebash types > typebash.d.ts` next to your scripts (`process` and `console`
   come from `@types/node`).
 - **Bash you would write yourself.** Readable output, 4-space indents, every expansion quoted,
   clean under ShellCheck.
@@ -62,7 +64,8 @@ done
 ## Install
 
 ```sh
-cargo install --git https://github.com/KayZedd/typebash
+cargo install typebash
+typebash types > typebash.d.ts   # declarations for tsc and your editor
 ```
 
 ## Usage
@@ -71,6 +74,7 @@ cargo install --git https://github.com/KayZedd/typebash
 typebash build script.ts            # print bash to stdout
 typebash build script.ts -o out.sh  # write an executable script
 typebash run script.ts [args...]    # compile and run with bash
+typebash check *.ts                 # compile only, report every error
 ```
 
 Errors point at the source:
@@ -126,6 +130,18 @@ cannot match JavaScript, typebash refuses the code:
 - Arrays are values: `const b = a` on an array is rejected (write `[...a]`),
   and a function cannot change an array it receives.
 - Every variable needs an initial value; strings compare with `===`, not `<`.
+
+## For AI agents
+
+[`skills/typebash`](skills/typebash/SKILL.md) is an [Agent Skill](https://agentskills.io) that
+teaches coding agents the subset, the write, `check`, `run`, `build` loop and how to fix each
+compile error.
+
+```sh
+npx skills add KayZedd/typebash                     # Claude Code, Codex, Cursor and others
+```
+
+Or copy `skills/typebash` into `~/.claude/skills/`.
 
 ## Limitations
 

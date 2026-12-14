@@ -107,3 +107,37 @@ fn render_points_at_the_error() {
         "x.ts:2:9: error: `/` would be integer division in bash; write Math.trunc(a / b)\nlet b = a / 2;\n        ^"
     );
 }
+
+fn cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_typebash"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn check_reports_every_failing_file() {
+    let out = cli(&[
+        "check",
+        "tests/cases/basics.ts",
+        "tests/errors/division.ts",
+        "tests/errors/float.ts",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("tests/errors/division.ts:"), "{err}");
+    assert!(err.contains("tests/errors/float.ts:"), "{err}");
+    assert!(!err.contains("basics.ts"), "{err}");
+    assert!(cli(&["check", "tests/cases/basics.ts"]).status.success());
+}
+
+#[test]
+fn types_prints_the_declarations() {
+    let out = cli(&["types"]);
+    assert!(out.status.success());
+    assert_eq!(
+        out.stdout,
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("typebash.d.ts")).unwrap()
+    );
+}

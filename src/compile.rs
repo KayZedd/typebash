@@ -1276,6 +1276,46 @@ impl Compiler {
         let tv = self.lower(&c.test)?;
         let (ap, av) = self.capture(|s| s.lower(&c.consequent))?;
         let (bp, bv) = self.capture(|s| s.lower(&c.alternate))?;
+        if let (
+            Val::Arr {
+                elem: ae,
+                items: ai,
+                fresh: af,
+                ..
+            },
+            Val::Arr {
+                elem: be,
+                items: bi,
+                fresh: bf,
+                ..
+            },
+        ) = (&av, &bv)
+        {
+            let elem = match (ae, be) {
+                (Some(x), Some(y)) if x != y => {
+                    return err(
+                        c.span,
+                        format!(
+                            "both branches must have the same type, found {} and {}",
+                            ty_name(&av),
+                            ty_name(&bv)
+                        ),
+                    );
+                }
+                (Some(x), _) | (None, Some(x)) => *x,
+                (None, None) => return err(c.span, "give one branch a non-empty array"),
+            };
+            let cond = self.test(tv, c.test.span())?;
+            let t = self.decl_tmp(true);
+            let branch = |mut pre: Vec<String>, items: &str| {
+                pre.push(format!("{t}=({items})"));
+                pre.join("; ")
+            };
+            let (a, b) = (branch(ap, ai), branch(bp, bi));
+            self.pre.push(format!("if {cond}; then {a}; else {b}; fi"));
+            // A branch naming an existing array would alias it in JavaScript.
+            return Ok(Val::arr(elem, t, *af && *bf));
+        }
         let ty = match (av.ty(), bv.ty()) {
             (Some(a), Some(b)) if a == b && matches!(a, Ty::Num | Ty::Str | Ty::Bool) => a,
             _ => {
