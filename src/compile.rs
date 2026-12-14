@@ -2847,6 +2847,12 @@ impl Compiler {
                         format!("{x} {} {r}", a.operator.as_str())
                     }
                     Op::Exponential => format!("{x} = {x} ** {}", operand(&r, "**", true)),
+                    Op::Division => {
+                        return err(
+                            a.span,
+                            "`/=` would be integer division in bash; write x = Math.trunc(x / y)",
+                        );
+                    }
                     _ => {
                         return err(
                             a.span,
