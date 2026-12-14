@@ -1,0 +1,16 @@
+[
+  {
+    "name": "replace previous version without adding a newline",
+    "stdin": "new",
+    "before": {"current": "old\n"},
+    "after": {"current": "new"},
+    "stdout": "published\n"
+  },
+  {
+    "name": "keep previous version and clean up empty input",
+    "before": {"current": "old\n"},
+    "after": {"current": "old\n"},
+    "exit": 1,
+    "stderr": "Error: empty input\n"
+  }
+]

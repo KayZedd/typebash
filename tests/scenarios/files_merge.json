@@ -1,0 +1,16 @@
+[
+  {
+    "name": "concatenate in argument order preserving final bytes",
+    "args": ["two words", "-first"],
+    "before": {"-first": "a", "two words": "b\n"},
+    "after": {"-first": "a", "two words": "b\n", "combined.txt": "b\na"}
+  },
+  {
+    "name": "missing input leaves old output intact",
+    "args": ["one", "two"],
+    "before": {"one": "a", "combined.txt": "previous"},
+    "after": {"one": "a", "combined.txt": "previous"},
+    "exit": 1,
+    "stderr": "Error: missing part: two\n"
+  }
+]

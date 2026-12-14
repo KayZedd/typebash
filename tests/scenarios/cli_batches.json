@@ -1,0 +1,13 @@
+[
+  {
+    "name": "keep final short batch",
+    "args": ["a", "b", "c", "d e"],
+    "stdout": "1: a, b, c\n2: d e\n"
+  },
+  {
+    "name": "no trailing empty batch",
+    "args": ["a", "b", "c", "d", "e", "f"],
+    "stdout": "1: a, b, c\n2: d, e, f\n"
+  },
+  {"name": "empty queue"}
+]

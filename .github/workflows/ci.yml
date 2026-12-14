@@ -10,14 +10,23 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Run sandbox scenarios
+        run: |
+          if ! command -v bwrap; then
+            (cd "$RUNNER_TEMP" && apt-get download bubblewrap && dpkg-deb -x bubblewrap_*.deb tools)
+            export PATH="$RUNNER_TEMP/tools/usr/bin:$PATH"
+          fi
+          cargo build --locked
+          python3 tests/sandbox.py
+          python3 tests/differential/test_runner.py
       - name: ShellCheck the generated scripts
         run: |
           mkdir -p out
-          for f in tests/cases/*.ts; do
+          for f in tests/cases/*.ts tests/scenarios/*.ts; do
             target/debug/typebash build "$f" -o "out/$(basename "$f" .ts).sh"
           done
           shellcheck --severity=warning out/*.sh
       - name: Test cases are valid TypeScript
         run: |
           npm install --no-save typescript @types/node
-          npx tsc --noEmit --strict --target es2022 --module nodenext --types node typebash.d.ts tests/cases/*.ts
+          npx tsc --noEmit --strict --target es2022 --module nodenext --types node typebash.d.ts tests/cases/*.ts tests/scenarios/*.ts

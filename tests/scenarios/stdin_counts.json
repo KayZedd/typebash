@@ -1,0 +1,8 @@
+[
+  {
+    "name": "count repeated lines including final unterminated record",
+    "stdin": "red tea\nblue\nred tea",
+    "stdout": "1 blue\n      2 red tea\n"
+  },
+  {"name": "empty stream", "stdout": "\n"}
+]

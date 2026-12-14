@@ -165,6 +165,13 @@ Or copy `skills/typebash` into `~/.claude/skills/`.
 - Interpolation inside a heredoc body is an error; use a here-string, `cat <<< ${text}`.
 - One file per script; imports other than `typebash` are not supported yet.
 
+## Testing
+
+Run `cargo test` for compiler tests. On Linux, run `cargo build --locked` and
+`python3 tests/sandbox.py` for [isolated CLI, file and stdin scenarios](tests/scenarios/README.md).
+
+See [differential testing](tests/differential/README.md) for seeded TypeScript vs Bash campaigns.
+
 ## License
 
 MIT

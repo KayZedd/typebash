@@ -1,0 +1,20 @@
+[
+  {
+    "name": "default registry and tag",
+    "args": ["api", "web"],
+    "stdout": "localhost:5000/api:latest\nlocalhost:5000/web:latest\n"
+  },
+  {
+    "name": "override registry and tag",
+    "args": ["jobs"],
+    "env": {"REGISTRY": "registry.example/team", "TAG": "v1.2"},
+    "stdout": "registry.example/team/jobs:v1.2\n"
+  },
+  {
+    "name": "empty tag differs from absent tag",
+    "args": ["jobs"],
+    "env": {"TAG": ""},
+    "stderr": "Error: empty image tag\n",
+    "exit": 1
+  }
+]

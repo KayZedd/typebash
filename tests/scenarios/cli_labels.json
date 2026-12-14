@@ -1,0 +1,12 @@
+[
+  {
+    "name": "normalize before deduplicating in first-seen order",
+    "args": [" Urgent ", "BUG", "urgent", "  ", "bug", "Needs Review"],
+    "stdout": "urgent,bug,needs review\n"
+  },
+  {
+    "name": "compare exact strings",
+    "args": ["a", "ab", "*", "A", "[ab]"],
+    "stdout": "a,ab,*,[ab]\n"
+  }
+]
